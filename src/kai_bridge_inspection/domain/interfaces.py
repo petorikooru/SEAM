@@ -30,6 +30,14 @@ class TelemetryRepository(Protocol):
     def iter_points(self, query: HistoricalQuery) -> Iterator[TelemetryPoint]:
         """Stream all matching points in chronological order, without downsampling."""
 
+    def export_metric_counts(self, query: HistoricalQuery) -> dict[str, int]:
+        """Return matching telemetry row counts grouped by metric name."""
+
+    def iter_export_rows(
+        self, query: HistoricalQuery, *, group_by_metric: bool = False
+    ) -> Iterator[tuple[object, ...]]:
+        """Stream the fields needed by file exports without constructing domain objects."""
+
     def latest_values(self, device_id: str, limit: int = 200) -> Sequence[TelemetryPoint]:
         """Return the newest value for each metric."""
 

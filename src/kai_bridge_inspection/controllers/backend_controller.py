@@ -34,7 +34,9 @@ from kai_bridge_inspection.settings.repository import (
     SettingsRepository,
     sensor_acquisition_mode,
 )
+from kai_bridge_inspection.telemetry.history_range import resolve_nemosense_history_range
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
+from kai_bridge_inspection.telemetry.retention import history_outage_threshold_seconds
 from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRepository
 
 from .daemon_controller import DaemonController
@@ -123,6 +125,7 @@ class BackendController(QObject):
         self._latest_values: dict[str, dict[str, object]] = defaultdict(dict)
         self._device_to_sensor: dict[str, str] = {}
         self._sensor_to_device: dict[str, str] = {}
+        self._sensor_profiles: dict[str, str] = {}
         self._sensor_activity: dict[str, tuple[float, bool]] = {}
         self._refresh_sensor_mapping()
         self._sensor_watch = QTimer(self, interval=1000)
@@ -138,27 +141,42 @@ class BackendController(QObject):
 
     @Slot(result=str)
     def getDbPath(self) -> str:
+        if not self.paths.environment_override:
+            requested = self.settings.get_setting("requested_data_dir", "").strip()
+            if requested:
+                return str(Path(requested).expanduser())
         return str(self.paths.data_dir)
 
     @Slot(result=str)
     def getTelemetryDbPath(self) -> str:
-        return str(self.paths.telemetry_db)
+        return str(Path(self.getDbPath()) / "telemetry.db")
 
     @Slot()
     def openDbFolder(self) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.paths.data_dir)))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.getDbPath()))
 
     @Slot(str)
     def setDbFolder(self, folder_url: str) -> None:
-        path = Path(self._normalise_path(folder_url)).expanduser()
+        raw_path = self._normalise_path(folder_url).strip()
+        if not raw_path:
+            self.notificationRaised.emit("Database error", "Choose a valid database folder.")
+            return
+        path = Path(raw_path).expanduser()
         try:
-            path.mkdir(parents=True, exist_ok=True)
-            self.settings.set_setting("requested_data_dir", str(path.resolve()))
-            self.notificationRaised.emit(
-                "Database location",
-                "The custom data directory is saved and applies on the next application and daemon start via KAI_BRIDGE_DATA_DIR.",
-            )
-        except OSError as exc:
+            path = self.paths.save_requested_data_dir(path)
+            self.settings.set_setting("requested_data_dir", str(path))
+            if self.paths.environment_override:
+                message = (
+                    "The folder preference was saved, but KAI_BRIDGE_DATA_DIR currently overrides it. "
+                    "Remove that environment variable for the selected folder to take effect."
+                )
+            else:
+                message = (
+                    "The new database folder is saved. Restart SEAM to activate it; "
+                    "the settings and telemetry databases will be copied safely if they are not already there."
+                )
+            self.notificationRaised.emit("Database location", message)
+        except (OSError, RuntimeError, ValueError) as exc:
             self.notificationRaised.emit("Database error", str(exc))
 
     @Slot()
@@ -1073,6 +1091,11 @@ class BackendController(QObject):
 
     @Slot(str, str, int, result=int)
     def requestHistoryHours(self, sensor_name: str, metrics: str, hours: int) -> int:
+        sensor = self.settings.get_sensor(sensor_name)
+        if hours > 0 and sensor is not None and sensor.profile == "nemosense":
+            # NemoSense may have NTP disabled. Resolve relative windows against
+            # its newest stored measurement instead of the workstation clock.
+            return self._request_history(sensor_name, metrics, 0, 0, relative_hours=hours)
         end_ns = time.time_ns()
         start_ns = end_ns - hours * 3600 * 1_000_000_000 if hours > 0 else 0
         return self._request_history(sensor_name, metrics, start_ns, end_ns if hours > 0 else 0)
@@ -1083,7 +1106,10 @@ class BackendController(QObject):
             sensor_name, metrics, int(start) * 1_000_000_000, int(end) * 1_000_000_000 + 999_999_999
         )
 
-    def _request_history(self, sensor_name: str, metrics: str, start_ns: int, end_ns: int) -> int:
+    def _request_history(
+        self, sensor_name: str, metrics: str, start_ns: int, end_ns: int,
+        *, relative_hours: int | None = None,
+    ) -> int:
         self._history_cancel.set()
         cancel = self._history_cancel = Event()
         self._history_request += 1
@@ -1091,6 +1117,8 @@ class BackendController(QObject):
         if self._history_job is not None:
             self._history_job.cancel()
         device_id = self._sensor_to_device.get(sensor_name, sensor_name)
+        sensor = self.settings.get_sensor(sensor_name)
+        sensor_profile = sensor.profile if sensor is not None else ""
         selected = metrics.split(",")[:3]
         queued_at = time.perf_counter()
 
@@ -1098,6 +1126,24 @@ class BackendController(QObject):
             started_at = time.perf_counter()
             reported = 0
             results = []
+            effective_start_ns, effective_end_ns = start_ns, end_ns
+            if sensor_profile == "nemosense" and (
+                relative_hours is not None or (start_ns > 0 and end_ns > 0)
+            ):
+                # Read the newest row for each metric once. Use the selected
+                # series so unrelated diagnostics cannot move the motion
+                # chart's time window.
+                latest = self.telemetry_repository.latest_values(device_id, 2_000)
+                selected_latest = [point for point in latest if point.metric_name in selected]
+                clock_points = selected_latest or list(latest)
+                effective_start_ns, effective_end_ns = resolve_nemosense_history_range(
+                    start_ns,
+                    end_ns,
+                    relative_hours=relative_hours,
+                    clock_samples=(
+                        (point.timestamp_ns, point.received_timestamp_ns) for point in clock_points
+                    ),
+                )
             for index, metric in enumerate(selected):
                 def progress(percent: int) -> None:
                     nonlocal reported
@@ -1106,7 +1152,17 @@ class BackendController(QObject):
                         reported = overall
                         self._historyProgress.emit(request, overall)
 
-                results.append(self._history_series(device_id, metric, start_ns, end_ns, cancel, progress))
+                metric_started = time.perf_counter()
+                series_result = self._history_series(
+                    device_id, metric, effective_start_ns, effective_end_ns,
+                    cancel, progress, sensor_profile
+                )
+                results.append(series_result)
+                LOGGER.debug(
+                    "History request %s metric %s returned %s points in %.3fs",
+                    request, metric, series_result.get("count", 0),
+                    time.perf_counter() - metric_started,
+                )
                 progress(100)
             LOGGER.debug(
                 "History request %s waited %.3fs and sampled %d series in %.3fs",
@@ -1137,7 +1193,7 @@ class BackendController(QObject):
 
     def _history_series(
         self, device_id: str, metric: str, start_ns: int, end_ns: int, cancel: Event | None = None,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[[int], None] | None = None, sensor_profile: str = "",
     ) -> dict[str, object]:
         aliases = {
             "BATTERY": ("BATTERY", "BAT_FUEL_GAUGE_REPSOC"),
@@ -1154,7 +1210,15 @@ class BackendController(QObject):
                 max_points=_HISTORY_POINT_LIMIT,
             )
             gaps: list[tuple[int, int]] = []
-            points = self.telemetry_repository.sample_history(query, cancel, progress, gaps)
+            outage_threshold = history_outage_threshold_seconds(sensor_profile, metric)
+            points = self.telemetry_repository.sample_history(
+                query,
+                cancel,
+                progress,
+                gaps,
+                outage_threshold_seconds=outage_threshold,
+                stream_scan=(sensor_profile == "nemosense"),
+            )
             if points:
                 actual_metric = candidate
                 break
@@ -1248,7 +1312,14 @@ class BackendController(QObject):
                 continue
             # A shared, stable origin keeps channels aligned even if one starts later.
             newest = max((buffer[-1][0] for buffer in buffers.values() if buffer), default=now)
-            window_end = max(now, newest)
+            # NemoSense device timestamps can lag behind the workstation clock when
+            # device NTP is unavailable. Its live chart must follow the newest
+            # sensor sample, not wall-clock time, or every point is filtered out.
+            if self._sensor_profiles.get(sensor_name) == "nemosense" and newest > 0:
+                window_end = newest
+            else:
+                # Preserve the existing BeanDevice/custom chart behaviour.
+                window_end = max(now, newest)
             origin = window_end - _LIVE_WINDOW_SECONDS
             for metric, series in series_map.items():
                 if series is None:
@@ -1277,10 +1348,12 @@ class BackendController(QObject):
         previous = self._sensor_to_device.copy()
         self._device_to_sensor.clear()
         self._sensor_to_device.clear()
+        self._sensor_profiles.clear()
         for sensor in self.settings.list_sensors():
             self._device_to_sensor[sensor.device_id] = sensor.name
             self._device_to_sensor[sensor.name] = sensor.name
             self._sensor_to_device[sensor.name] = sensor.device_id
+            self._sensor_profiles[sensor.name] = sensor.profile
         for name in tuple(self._sensor_activity):
             if self._sensor_to_device.get(name) != previous.get(name):
                 del self._sensor_activity[name]

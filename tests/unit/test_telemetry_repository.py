@@ -6,6 +6,7 @@ from pathlib import Path
 
 from kai_bridge_inspection.domain.models import HistoricalQuery, TelemetryPoint
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
+from kai_bridge_inspection.telemetry.retention import history_outage_threshold_seconds
 from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRepository
 
 
@@ -66,3 +67,125 @@ def test_csv_exports_all_sensor_metrics_beyond_history_limit(tmp_path: Path) -> 
     assert rows[0]["metric_name"] == "ACC/X"
     assert rows[-1]["metric_name"] == "TEMPERATURE"
     assert rows[-1]["value"] == "23.5"
+
+
+def test_history_gap_threshold_is_configurable_for_sparse_nemosense_metrics(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    second = 1_000_000_000
+    repository.write_batch(
+        [
+            point(0, "BAT_FUEL_GAUGE_AVGTA", 32.0),
+            point(30 * second, "BAT_FUEL_GAUGE_AVGTA", 32.1),
+            point(60 * second, "BAT_FUEL_GAUGE_AVGTA", 32.2),
+        ]
+    )
+    query = HistoricalQuery(
+        device_id="sensor-01",
+        metric_name="BAT_FUEL_GAUGE_AVGTA",
+        max_points=100,
+    )
+
+    default_gaps: list[tuple[int, int]] = []
+    sparse_gaps: list[tuple[int, int]] = []
+
+    repository.sample_history(query, gaps=default_gaps)
+    repository.sample_history(
+        query,
+        gaps=sparse_gaps,
+        outage_threshold_seconds=60.0,
+    )
+
+    # The existing 15-second default still flags 30-second intervals.
+    assert len(default_gaps) == 2
+    # A 60-second diagnostic grace period avoids false gaps for the observed ~20-second cadence.
+    assert sparse_gaps == []
+
+
+def test_extended_history_gap_threshold_still_detects_real_outages(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    second = 1_000_000_000
+    repository.write_batch(
+        [
+            point(0, "BAT_FUEL_GAUGE_AVGTA", 32.0),
+            point(30 * second, "BAT_FUEL_GAUGE_AVGTA", 32.1),
+            point(200 * second, "BAT_FUEL_GAUGE_AVGTA", 32.2),
+        ]
+    )
+    query = HistoricalQuery(
+        device_id="sensor-01",
+        metric_name="BAT_FUEL_GAUGE_AVGTA",
+        max_points=100,
+    )
+    gaps: list[tuple[int, int]] = []
+
+    repository.sample_history(
+        query,
+        gaps=gaps,
+        outage_threshold_seconds=60.0,
+    )
+
+    assert gaps == [(30 * second, 200 * second)]
+
+
+def test_nemosense_history_thresholds_follow_documented_and_observed_cadence() -> None:
+    # Dewesoft V26-2 documents 1 Hz updates for temperature, roll and pitch.
+    for metric in ("ACC/TEMPERATURE", "ACC/ROLL", "ACC/PITCH", "ACC/X", "ACC/Y", "ACC/Z"):
+        assert history_outage_threshold_seconds("nemosense", metric) == 15.0
+
+    # Firmware 4.7.2+ allows GNSS cadence configuration; this device capture
+    # shows approximately 10-second updates, so use a 30-second grace period.
+    assert history_outage_threshold_seconds("nemosense", "GNSS/LATITUDE/GNSS_LATITUDE") == 30.0
+    assert history_outage_threshold_seconds("nemosense", "GNSS_LONGITUDE") == 30.0
+
+    # Diagnostic/battery values in the supplied capture recur at about 20 s.
+    assert history_outage_threshold_seconds("nemosense", "BAT_FUEL_GAUGE_AVGTA") == 60.0
+    assert history_outage_threshold_seconds("nemosense", "CELLULAR_RSSI") == 60.0
+
+
+def test_other_sensor_profiles_keep_the_existing_history_threshold() -> None:
+    assert history_outage_threshold_seconds("beandevice", "BATTERY") == 15.0
+    assert history_outage_threshold_seconds("custom", "GNSS/LATITUDE") == 15.0
+
+
+
+def test_nemosense_streaming_sampler_handles_dense_250hz_series(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    base_ns = 1_795_000_000_000_000_000
+    interval_ns = 4_000_000
+    dense_points = [
+        point(base_ns + index * interval_ns, "ACC/X", (index % 101) / 100.0)
+        for index in range(30_000)
+    ]
+    assert repository.write_batch(dense_points) == len(dense_points)
+    query = HistoricalQuery(
+        device_id="sensor-01",
+        metric_name="ACC/X",
+        start_timestamp_ns=base_ns,
+        end_timestamp_ns=base_ns + (len(dense_points) - 1) * interval_ns,
+        max_points=2_000,
+    )
+    gaps: list[tuple[int, int]] = []
+    samples = repository.sample_history(query, gaps=gaps, stream_scan=True)
+    assert samples[0] == (base_ns, 0.0)
+    assert samples[-1][0] == base_ns + (len(dense_points) - 1) * interval_ns
+    assert len(samples) <= query.max_points
+    assert gaps == []
+
+
+def test_nemosense_streaming_sampler_detects_real_gaps(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    second = 1_000_000_000
+    repository.write_batch([
+        point(0, "ACC/X", 1.0),
+        point(second, "ACC/X", 2.0),
+        point(30 * second, "ACC/X", 3.0),
+        point(31 * second, "ACC/X", 4.0),
+    ])
+    gaps: list[tuple[int, int]] = []
+    repository.sample_history(
+        HistoricalQuery(device_id="sensor-01", metric_name="ACC/X", max_points=3),
+        gaps=gaps,
+        outage_threshold_seconds=15.0,
+        stream_scan=True,
+    )
+    assert gaps == [(second, 30 * second)]

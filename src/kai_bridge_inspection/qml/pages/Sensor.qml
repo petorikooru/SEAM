@@ -37,14 +37,37 @@ Item {
     property string liveDeviceType: "Sensor"
 
     readonly property int liveExpiryMs: 15000
+    readonly property int nemosenseGnssExpiryMs: 30000
+    readonly property int nemosenseDiagnosticExpiryMs: 60000
     property var liveReadings: Object.create(null)
+
+    function readingExpiryMs(metric) {
+        if (sensorData.profile !== "nemosense")
+            return liveExpiryMs
+
+        // Dewesoft V26-2: ACC temperature, roll and pitch update at 1 Hz.
+        // ACC axes are high-rate batched measurements. Keep these on the
+        // normal freshness window rather than treating them as diagnostics.
+        const fastMetrics = ["ACC/X", "ACC/Y", "ACC/Z", "ACC/TEMPERATURE", "ACC/ROLL", "ACC/PITCH"]
+        if (fastMetrics.includes(metric))
+            return liveExpiryMs
+
+        // This capture shows GNSS at ~10 s; firmware 4.7.2+ allows
+        // configuration from 1 s upwards, so allow 3x the observed cadence.
+        if (metric.startsWith("GNSS/") || metric.startsWith("GNSS_"))
+            return nemosenseGnssExpiryMs
+
+        // Other VAR/battery diagnostics in the supplied capture recur at
+        // ~20 s; 60 s is a 3x display grace period, not a device guarantee.
+        return nemosenseDiagnosticExpiryMs
+    }
 
     function expireReadings(now) {
         let expired = false
         const current = Object.create(null)
         for (const key of Object.keys(liveReadings)) {
             const reading = liveReadings[key]
-            if (now - reading.receivedAt >= liveExpiryMs) {
+            if (now - reading.receivedAt >= readingExpiryMs(key)) {
                 delete liveReadings[key]
                 expired = true
             } else {

@@ -29,6 +29,14 @@ class InfluxTelemetryRepository:
     def iter_points(self, query: HistoricalQuery) -> Iterator[TelemetryPoint]:
         raise NotImplementedError
 
+    def export_metric_counts(self, query: HistoricalQuery) -> dict[str, int]:
+        raise NotImplementedError
+
+    def iter_export_rows(
+        self, query: HistoricalQuery, *, group_by_metric: bool = False
+    ) -> Iterator[tuple[object, ...]]:
+        raise NotImplementedError
+
     def latest_values(self, device_id: str, limit: int = 200) -> Sequence[TelemetryPoint]:
         raise NotImplementedError
 
