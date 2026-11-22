@@ -18,11 +18,9 @@ GridLayout {
     property string latency: "--"
 
     readonly property string signalState: signalLabel.trim().toLowerCase()
-    readonly property color signalColor: ["lost", "bad", "down", "offline"].includes(signalState) ? Theme.danger
-        : ["excellent", "good"].includes(signalState) ? Theme.success
-        : ["ok", "fair", "weak"].includes(signalState) ? Theme.warning : Theme.subText
+    readonly property color signalColor: ["lost", "bad", "down", "offline"].includes(signalState) ? Theme.danger : ["excellent", "good"].includes(signalState) ? Theme.success : ["ok", "fair", "weak"].includes(signalState) ? Theme.warning : Theme.subText
 
-    signal batteryHistoryRequested()
+    signal batteryHistoryRequested
 
     Layout.fillWidth: true
     columns: width > 1150 ? 4 : (width > 650 ? 2 : 1)
@@ -70,7 +68,9 @@ GridLayout {
     SensorMetricCard {
         labelText: I18n.t("sensor.dataLoss", "Data Loss")
         valueText: grid.lostSamples
-        captionText: I18n.format("sensor.latency", {"value": grid.latency}, "latency " + grid.latency)
+        captionText: I18n.format("sensor.latency", {
+            "value": grid.latency
+        }, "latency " + grid.latency)
         iconText: Icons.warning
     }
 }

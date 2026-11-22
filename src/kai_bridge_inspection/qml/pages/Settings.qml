@@ -36,7 +36,8 @@ Item {
 
             GridLayout {
                 width: settingsScroll.availableWidth
-                columns: width > 1050 ? 2 : 1
+                columns: width >= 880 ? 2 : 1
+                uniformCellWidths: true
                 columnSpacing: 24
                 rowSpacing: 24
 
@@ -44,8 +45,6 @@ Item {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
                     spacing: 24
-
-                    DaemonPanel { }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -60,17 +59,47 @@ Item {
                             anchors.margins: 16
                             spacing: 12
 
-                            Text { text: I18n.t("settings.appearance", "Appearance"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text { text: I18n.t("settings.appearanceHelp", "Select your preferred color scheme for the application."); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text {
+                                text: I18n.t("settings.appearance", "Appearance")
+                                font.pixelSize: 18
+                                font.bold: true
+                                color: Theme.text
+                            }
+                            Text {
+                                text: I18n.t("settings.appearanceHelp", "Select your preferred color scheme for the application.")
+                                font.pixelSize: 14
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
 
                             GridLayout {
                                 Layout.topMargin: 4
-                                columns: 2
+                                Layout.fillWidth: true
+                                columns: width >= 380 ? 2 : 1
                                 rowSpacing: 12
                                 columnSpacing: 12
 
-                                WinButton { text: I18n.t("settings.dark", "Dark Mode"); Layout.preferredWidth: 220; Layout.preferredHeight: 45; isAccent: Theme.currentTheme === "dark"; onClicked: { Theme.applyTheme("dark"); backend.saveSetting("theme", "dark") } }
-                                WinButton { text: I18n.t("settings.light", "Light Mode"); Layout.preferredWidth: 220; Layout.preferredHeight: 45; isAccent: Theme.currentTheme === "light"; onClicked: { Theme.applyTheme("light"); backend.saveSetting("theme", "light") } }
+                                WinButton {
+                                    text: I18n.t("settings.dark", "Dark Mode")
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 45
+                                    isAccent: Theme.currentTheme === "dark"
+                                    onClicked: {
+                                        Theme.applyTheme("dark");
+                                        backend.saveSetting("theme", "dark");
+                                    }
+                                }
+                                WinButton {
+                                    text: I18n.t("settings.light", "Light Mode")
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 45
+                                    isAccent: Theme.currentTheme === "light"
+                                    onClicked: {
+                                        Theme.applyTheme("light");
+                                        backend.saveSetting("theme", "light");
+                                    }
+                                }
                             }
                         }
                     }
@@ -91,10 +120,26 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
-                                LucideIcon { icon: Icons.language; size: Theme.iconSizeLarge; color: Theme.accent }
-                                Text { text: I18n.t("settings.language", "Language"); font.pixelSize: 18; font.bold: true; color: Theme.text; Layout.fillWidth: true }
+                                LucideIcon {
+                                    icon: Icons.language
+                                    size: Theme.iconSizeLarge
+                                    color: Theme.accent
+                                }
+                                Text {
+                                    text: I18n.t("settings.language", "Language")
+                                    font.pixelSize: 18
+                                    font.bold: true
+                                    color: Theme.text
+                                    Layout.fillWidth: true
+                                }
                             }
-                            Text { text: I18n.t("settings.languageHelp", "Choose the interface language. Translation text is stored in editable JSON files."); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text {
+                                text: I18n.t("settings.languageHelp", "Choose the interface language. Translation text is stored in editable JSON files.")
+                                font.pixelSize: 14
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
 
                             GridLayout {
                                 Layout.fillWidth: true
@@ -106,19 +151,89 @@ Item {
                                     Layout.preferredHeight: 44
                                     text: I18n.t("settings.english", "English")
                                     isAccent: I18n.language === "en"
-                                    onClicked: { I18n.setLanguage("en"); if (typeof backend !== "undefined") backend.saveSetting("language", "en") }
+                                    onClicked: {
+                                        I18n.setLanguage("en");
+                                        if (typeof backend !== "undefined")
+                                            backend.saveSetting("language", "en");
+                                    }
                                 }
                                 WinButton {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 44
                                     text: I18n.t("settings.indonesian", "Bahasa Indonesia")
                                     isAccent: I18n.language === "id"
-                                    onClicked: { I18n.setLanguage("id"); if (typeof backend !== "undefined") backend.saveSetting("language", "id") }
+                                    onClicked: {
+                                        I18n.setLanguage("id");
+                                        if (typeof backend !== "undefined")
+                                            backend.saveSetting("language", "id");
+                                    }
                                 }
                             }
-
                         }
                     }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: abtCol.implicitHeight + 32
+                        color: Theme.card
+                        radius: 8
+                        border.color: Theme.border
+
+                        ColumnLayout {
+                            id: abtCol
+                            anchors.fill: parent
+                            anchors.margins: 16
+                            spacing: 12
+
+                            Text {
+                                text: I18n.t("settings.about", "About KAI Bridge Inspection")
+                                font.pixelSize: 18
+                                font.bold: true
+                                color: Theme.text
+                            }
+                            Text {
+                                text: qsTr("Installed version %1").arg(applicationController.version)
+                                color: Theme.subText
+                            }
+
+                            WinButton {
+                                text: I18n.t("settings.checkUpdates", "Check for Updates")
+                                Layout.preferredWidth: 200
+                                Layout.topMargin: 4
+                                enabled: !applicationController.updateBusy
+                                onClicked: applicationController.checkForUpdates()
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: applicationController.updateStatus
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                            }
+                            WinButton {
+                                visible: applicationController.updateInstallable
+                                enabled: !applicationController.updateBusy
+                                text: qsTr("Download and open installer")
+                                onClicked: applicationController.installUpdate()
+                            }
+                            WinButton {
+                                text: qsTr("GitHub Releases")
+                                onClicked: applicationController.openReleases()
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillHeight: true
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 24
+
+                    DaemonPanel {}
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -133,8 +248,19 @@ Item {
                             anchors.margins: 16
                             spacing: 12
 
-                            Text { text: I18n.t("settings.database", "Database Configuration"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text { text: I18n.t("settings.databaseHelp", "Manage where local telemetry and configuration data is stored."); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text {
+                                text: I18n.t("settings.database", "Database Configuration")
+                                font.pixelSize: 18
+                                font.bold: true
+                                color: Theme.text
+                            }
+                            Text {
+                                text: I18n.t("settings.databaseHelp", "Manage where local telemetry and configuration data is stored.")
+                                font.pixelSize: 14
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
 
                             RowLayout {
                                 Layout.fillWidth: true
@@ -148,15 +274,23 @@ Item {
                                     text: typeof backend !== "undefined" ? backend.getDbPath() : ""
                                     color: Theme.subText
                                 }
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
                                 WinButton {
                                     text: I18n.t("settings.openFolder", "Open Folder")
-                                    Layout.preferredHeight: 38
-                                    onClicked: { if (typeof backend !== "undefined") backend.openDbFolder() }
+                                    height: 38
+                                    onClicked: {
+                                        if (typeof backend !== "undefined")
+                                            backend.openDbFolder();
+                                    }
                                 }
                                 WinButton {
                                     text: I18n.t("settings.changeLocation", "Change Location")
                                     isAccent: true
-                                    Layout.preferredHeight: 38
+                                    height: 38
                                     onClicked: dbFolderDialog.open()
                                 }
                             }
@@ -176,8 +310,19 @@ Item {
                             anchors.margins: 16
                             spacing: 12
 
-                            Text { text: I18n.t("settings.export", "Export Telemetry Data"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text { text: I18n.t("settings.exportHelp", "Export saved sensor telemetry to a standard CSV file."); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text {
+                                text: I18n.t("settings.export", "Export Telemetry Data")
+                                font.pixelSize: 18
+                                font.bold: true
+                                color: Theme.text
+                            }
+                            Text {
+                                text: I18n.t("settings.exportHelp", "Export saved sensor telemetry to a standard CSV file.")
+                                font.pixelSize: 14
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
 
                             RowLayout {
                                 Layout.fillWidth: true
@@ -186,7 +331,12 @@ Item {
 
                                 ColumnLayout {
                                     spacing: 6
-                                    Text { text: I18n.t("settings.timeRange", "TIME RANGE"); color: Theme.accent; font.pixelSize: 12; font.bold: true }
+                                    Text {
+                                        text: I18n.t("settings.timeRange", "TIME RANGE")
+                                        color: Theme.accent
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
                                     ComboBox {
                                         id: exportRangeCombo
                                         Layout.preferredWidth: 200
@@ -199,7 +349,11 @@ Item {
                                             radius: 6
                                             border.color: exportRangeCombo.activeFocus ? Theme.accent : Theme.border
                                             border.width: exportRangeCombo.activeFocus ? 2 : 1
-                                            Behavior on border.color { ColorAnimation { duration: 150 } }
+                                            Behavior on border.color {
+                                                ColorAnimation {
+                                                    duration: 150
+                                                }
+                                            }
                                         }
 
                                         contentItem: Text {
@@ -212,85 +366,50 @@ Item {
 
                                         delegate: ItemDelegate {
                                             width: exportRangeCombo.width
-                                            contentItem: Text { text: modelData; color: Theme.text; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter }
-                                            background: Rectangle { color: exportRangeCombo.highlightedIndex === index ? Theme.controlHover : "transparent"; radius: 4 }
+                                            contentItem: Text {
+                                                text: modelData
+                                                color: Theme.text
+                                                font.pixelSize: 14
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                            background: Rectangle {
+                                                color: exportRangeCombo.highlightedIndex === index ? Theme.controlHover : "transparent"
+                                                radius: 4
+                                            }
                                         }
 
                                         popup: Popup {
                                             y: exportRangeCombo.height + 4
                                             width: exportRangeCombo.width
                                             padding: 4
-                                            background: Rectangle { color: Theme.dialog; border.color: Theme.border; radius: 6 }
-                                            contentItem: ListView { clip: true; implicitHeight: contentHeight; model: exportRangeCombo.popup.visible ? exportRangeCombo.delegateModel : null; currentIndex: exportRangeCombo.highlightedIndex }
+                                            background: Rectangle {
+                                                color: Theme.dialog
+                                                border.color: Theme.border
+                                                radius: 6
+                                            }
+                                            contentItem: ListView {
+                                                clip: true
+                                                implicitHeight: contentHeight
+                                                model: exportRangeCombo.popup.visible ? exportRangeCombo.delegateModel : null
+                                                currentIndex: exportRangeCombo.highlightedIndex
+                                            }
                                         }
                                     }
                                 }
 
-                                Item { Layout.fillWidth: true }
+                                Item {
+                                    Layout.fillWidth: true
+                                }
 
                                 WinButton {
                                     Layout.alignment: Qt.AlignBottom
-                                    iconName: Icons.download; text: I18n.t("settings.exportToCsv", "Export to CSV")
+                                    iconName: Icons.download
+                                    text: I18n.t("settings.exportToCsv", "Export to CSV")
                                     isAccent: true
                                     Layout.preferredHeight: 38
                                     Layout.preferredWidth: 160
                                     onClicked: exportFileDialog.open()
                                 }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: abtCol.implicitHeight + 32
-                        color: Theme.card
-                        radius: 8
-                        border.color: Theme.border
-
-                        ColumnLayout {
-                            id: abtCol
-                            anchors.fill: parent
-                            anchors.margins: 16
-                            spacing: 12
-
-                            Text { text: I18n.t("settings.about", "About KAI Bridge Inspection"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text { text: I18n.t("settings.aboutBody", "Version: 1.0.0\nBuilt with Qt/QML and Python"); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-
-                            WinButton {
-                                text: I18n.t("settings.checkUpdates", "Check for Updates")
-                                Layout.preferredWidth: 200
-                                Layout.topMargin: 4
-                                onClicked: console.log("Update check triggered")
-                            }
-                        }
-                    }
-
-                    Item { Layout.fillHeight: true }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignTop
-                    spacing: 24
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: nodeRedOwnership.implicitHeight + 32
-                        color: Theme.card
-                        radius: 8
-                        border.color: Theme.border
-                        ColumnLayout {
-                            id: nodeRedOwnership
-                            anchors.fill: parent
-                            anchors.margins: 16
-                            spacing: 10
-                            Text { text: I18n.t("nodeRed.mqttOwnership", "MQTT ownership"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text {
-                                text: I18n.t("nodeRed.mqttOwnershipHelp", "MQTT, Sparkplug B decoding, and stream routing run in Node-RED.")
-                                font.pixelSize: 13
-                                color: Theme.subText
-                                wrapMode: Text.WordWrap
-                                Layout.fillWidth: true
                             }
                         }
                     }
@@ -308,8 +427,19 @@ Item {
                             anchors.margins: 16
                             spacing: 12
 
-                            Text { text: I18n.t("settings.dataOptions", "Data Gathering & Options"); font.pixelSize: 18; font.bold: true; color: Theme.text }
-                            Text { text: I18n.t("settings.dataOptionsHelp", "Manage background telemetry collection and developer logging."); font.pixelSize: 14; color: Theme.subText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text {
+                                text: I18n.t("settings.dataOptions", "Data Gathering & Options")
+                                font.pixelSize: 18
+                                font.bold: true
+                                color: Theme.text
+                            }
+                            Text {
+                                text: I18n.t("settings.dataOptionsHelp", "Manage background telemetry collection and developer logging.")
+                                font.pixelSize: 14
+                                color: Theme.subText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
 
                             Switch {
                                 id: gatheringSwitch
@@ -325,7 +455,11 @@ Item {
                                     color: gatheringSwitch.checked ? Theme.accent : Theme.controlBg
                                     border.color: gatheringSwitch.checked ? Theme.accent : Theme.border
                                     border.width: 1
-                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 150
+                                        }
+                                    }
 
                                     Rectangle {
                                         x: gatheringSwitch.checked ? parent.width - width - 2 : 2
@@ -336,7 +470,12 @@ Item {
                                         color: "white"
                                         border.color: "#33000000"
                                         border.width: 1
-                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutQuint } }
+                                        Behavior on x {
+                                            NumberAnimation {
+                                                duration: 150
+                                                easing.type: Easing.OutQuint
+                                            }
+                                        }
                                     }
                                 }
 
@@ -348,7 +487,10 @@ Item {
                                     leftPadding: gatheringSwitch.indicator.width + 12
                                 }
 
-                                onClicked: { if (typeof backend !== "undefined") backend.saveSetting("data_gathering", checked ? "true" : "false") }
+                                onClicked: {
+                                    if (typeof backend !== "undefined")
+                                        backend.saveSetting("data_gathering", checked ? "true" : "false");
+                                }
                             }
 
                             Switch {
@@ -365,7 +507,11 @@ Item {
                                     color: debugSwitch.checked ? Theme.accent : Theme.controlBg
                                     border.color: debugSwitch.checked ? Theme.accent : Theme.border
                                     border.width: 1
-                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 150
+                                        }
+                                    }
 
                                     Rectangle {
                                         x: debugSwitch.checked ? parent.width - width - 2 : 2
@@ -376,7 +522,12 @@ Item {
                                         color: "white"
                                         border.color: "#33000000"
                                         border.width: 1
-                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutQuint } }
+                                        Behavior on x {
+                                            NumberAnimation {
+                                                duration: 150
+                                                easing.type: Easing.OutQuint
+                                            }
+                                        }
                                     }
                                 }
 
@@ -388,12 +539,17 @@ Item {
                                     leftPadding: debugSwitch.indicator.width + 12
                                 }
 
-                                onClicked: { if (typeof backend !== "undefined") backend.setDebugPrint(checked) }
+                                onClicked: {
+                                    if (typeof backend !== "undefined")
+                                        backend.setDebugPrint(checked);
+                                }
                             }
                         }
                     }
 
-                    Item { Layout.fillHeight: true } // Pushes content up
+                    Item {
+                        Layout.fillHeight: true
+                    } // Pushes content up
                 }
             }
         }
@@ -404,8 +560,8 @@ Item {
         title: I18n.t("settings.selectDatabase", "Select New Database Folder")
         onAccepted: {
             if (typeof backend !== "undefined") {
-                backend.setDbFolder(folder)
-                dbPathField.text = backend.getDbPath()
+                backend.setDbFolder(folder);
+                dbPathField.text = backend.getDbPath();
             }
         }
     }
@@ -417,19 +573,28 @@ Item {
         defaultSuffix: "csv"
         nameFilters: ["CSV files (*.csv)"]
         onAccepted: {
-            const filepath = exportFileDialog.file.toString()
+            const filepath = exportFileDialog.file.toString();
 
-            let now = Date.now() / 1000
-            let startTime = 0
+            let now = Date.now() / 1000;
+            let startTime = 0;
 
             switch (exportRangeCombo.currentIndex) {
-                case 0: startTime = now - 3600; break;
-                case 1: startTime = now - (24 * 3600); break;
-                case 2: startTime = now - (7 * 24 * 3600); break;
-                default: startTime = 0; break;
+            case 0:
+                startTime = now - 3600;
+                break;
+            case 1:
+                startTime = now - (24 * 3600);
+                break;
+            case 2:
+                startTime = now - (7 * 24 * 3600);
+                break;
+            default:
+                startTime = 0;
+                break;
             }
 
-            if (typeof backend !== "undefined") backend.exportData(filepath, startTime, 0)
+            if (typeof backend !== "undefined")
+                backend.exportData(filepath, startTime, 0);
         }
     }
 }

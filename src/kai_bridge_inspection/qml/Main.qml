@@ -34,96 +34,159 @@ ApplicationWindow {
     readonly property int windowRadius: 16
 
     function refreshSidebar() {
-        const names = appBackend ? appBackend.getLocationNames() : []
+        const names = appBackend ? appBackend.getLocationNames() : [];
         // The location list can remain identical when only a sensor is removed.
         // Incrementing the revision forces existing location delegates to re-read
         // their sensor lists without destroying expansion or scroll state.
-        sidebarLocations = names
-        sidebarDataRevision += 1
+        sidebarLocations = names;
+        sidebarDataRevision += 1;
     }
 
     function navigateTo(pageId, qmlFile, properties) {
-        activePage = pageId
+        activePage = pageId;
         if (pageId === "nodered")
-            nodeRedPage.active = true
+            nodeRedPage.active = true;
         else
-            mainStack.replace(qmlFile, properties || {})
+            mainStack.replace(qmlFile, properties || {});
     }
 
     function openAddLocation() {
-        locationDialog.open()
+        locationDialog.open();
     }
 
     function openAddSensor(locationKey) {
-        sensorPicker.targetLocation = locationKey || ""
-        sensorPicker.open()
+        sensorPicker.targetLocation = locationKey || "";
+        sensorPicker.open();
     }
 
     function toggleMaximized() {
         if (visibility === Window.Maximized)
-            showNormal()
+            showNormal();
         else
-            showMaximized()
+            showMaximized();
     }
 
     function activeTitle() {
-        if (activePage === "dashboard") return I18n.t("app.bridgeOperations", "Bridge Operations")
-        if (activePage === "settings") return I18n.t("nav.settings", "Settings")
-        if (activePage === "nodered") return "Node-RED"
-        if (activePage.indexOf("loc_") === 0) return I18n.t("app.locationOverview", "Location Overview")
-        if (activePage.indexOf("sensor_") === 0) return I18n.t("app.sensorTelemetry", "Sensor Telemetry")
-        return I18n.t("app.title", "KAI Bridge Inspection")
+        if (activePage === "dashboard")
+            return I18n.t("app.bridgeOperations", "Bridge Operations");
+        if (activePage === "settings")
+            return I18n.t("nav.settings", "Settings");
+        if (activePage === "nodered")
+            return "Node-RED";
+        if (activePage.indexOf("loc_") === 0)
+            return I18n.t("app.locationOverview", "Location Overview");
+        if (activePage.indexOf("sensor_") === 0)
+            return I18n.t("app.sensorTelemetry", "Sensor Telemetry");
+        return I18n.t("app.title", "KAI Bridge Inspection");
     }
 
     Component.onCompleted: {
         if (appBackend) {
-            Theme.applyTheme(appBackend.getSetting("theme", "dark"))
-            I18n.setLanguage(appBackend.getSetting("language", "en"))
+            Theme.applyTheme(appBackend.getSetting("theme", "dark"));
+            I18n.setLanguage(appBackend.getSetting("language", "en"));
         }
-        refreshSidebar()
+        refreshSidebar();
     }
 
     property bool exportInProgress: false
+    property string exportTarget: ""
+    property string exportStatus: ""
+    property int exportRows: 0
     property bool exportToastDismissed: false
     property int unreadNotifications: 0
     property var latestNotification: null
 
     function notify(title, message, tone) {
-        const entry = { heading: title, detail: message, tone: tone, stamp: Qt.formatTime(new Date(), "HH:mm:ss") }
-        notificationHistory.insert(0, entry)
+        const entry = {
+            heading: title,
+            detail: message,
+            tone: tone,
+            stamp: Qt.formatTime(new Date(), "HH:mm:ss")
+        };
+        notificationHistory.insert(0, entry);
         if (notificationHistory.count > 50)
-            notificationHistory.remove(50)
+            notificationHistory.remove(50);
         if (!notificationPanel.visible)
-            unreadNotifications++
-        latestNotification = entry
-        toastTimer.restart()
+            unreadNotifications++;
+        latestNotification = entry;
+        toastTimer.restart();
     }
 
-    ListModel { id: notificationHistory }
-    Timer { id: toastTimer; interval: 5500; onTriggered: root.latestNotification = null }
+    ListModel {
+        id: notificationHistory
+    }
+    Timer {
+        id: toastTimer
+        interval: 5500
+        onTriggered: root.latestNotification = null
+    }
 
     Connections {
         target: root.appBackend
-        function onNotificationRaised(title, message) { root.notify(title, message, "info") }
+        function onNotificationRaised(title, message) {
+            root.notify(title, message, "info");
+        }
         function onSensorConnectionChanged(name, online) {
-            root.notify(online ? I18n.t("notifications.sensorConnected", "Sensor connected")
-                               : I18n.t("notifications.sensorDisconnected", "Sensor disconnected"),
-                        name, online ? "success" : "error")
+            root.notify(online ? I18n.t("notifications.sensorConnected", "Sensor connected") : I18n.t("notifications.sensorDisconnected", "Sensor disconnected"), name, online ? "success" : "error");
+        }
+        function onExportScope(sensor, format, filename) {
+            root.exportTarget = (sensor || qsTr("All sensors")) + " · " + format + " · " + filename;
+            root.exportStatus = qsTr("Preparing export…");
+            root.exportRows = 0;
+        }
+        function onExportProgress(stage, device, metric, rows) {
+            root.exportStatus = stage === "finalize" ? qsTr("Finalizing file · %L1 rows").arg(rows) : qsTr("%1 / %2 · %L3 rows written").arg(device).arg(metric).arg(rows);
+        }
+        function onExportRowCount(rows) {
+            root.exportRows = rows;
         }
         function onCsvExportStarted() {
-            root.latestNotification = null
-            toastTimer.stop()
-            root.exportToastDismissed = false
-            root.exportInProgress = true
+            root.latestNotification = null;
+            toastTimer.stop();
+            root.exportToastDismissed = false;
+            root.exportInProgress = true;
         }
         function onCsvExportFinished(error) {
-            root.exportInProgress = false
-            root.notify(error ? I18n.t("notifications.exportFailed", "Export failed")
-                              : I18n.t("notifications.exportDone", "Export complete"),
-                        error, error ? "error" : "success")
+            root.exportInProgress = false;
+            root.notify(error ? I18n.t("notifications.exportFailed", "Export failed") : I18n.t("notifications.exportDone", "Export complete"), root.exportTarget + "\n" + (error || qsTr("%L1 rows exported").arg(root.exportRows)), error ? "error" : "success");
         }
-        function onLocationAdded() { root.refreshSidebar() }
-        function onSensorAdded() { root.refreshSidebar() }
+        function onLocationAdded() {
+            root.refreshSidebar();
+        }
+        function onSensorAdded() {
+            root.refreshSidebar();
+        }
+    }
+
+    Connections {
+        target: typeof daemonController !== "undefined" ? daemonController : null
+        function onNodeRedInstallNeeded() {
+            nodeRedInstall.open();
+        }
+    }
+
+    Dialog {
+        id: nodeRedInstall
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, parent.width - 32)
+        modal: true
+        title: qsTr("Install Node-RED")
+        standardButtons: Dialog.Cancel
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Install Node.js and Node-RED, then retry the connection. The installation guide includes instructions for your platform.")
+            }
+            WinButton {
+                text: qsTr("Open installation guide")
+                onClicked: {
+                    Qt.openUrlExternally("https://nodered.org/docs/getting-started/local");
+                    nodeRedInstall.close();
+                }
+            }
+        }
     }
 
     component WindowControl: Button {
@@ -138,9 +201,7 @@ ApplicationWindow {
 
         background: Rectangle {
             radius: 7
-            color: control.danger && control.hovered ? Theme.danger :
-                   control.down ? Theme.controlPressed :
-                   control.hovered ? Theme.controlHover : "transparent"
+            color: control.danger && control.hovered ? Theme.danger : control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : "transparent"
         }
 
         contentItem: LucideIcon {
@@ -173,14 +234,19 @@ ApplicationWindow {
             z: 20
 
             onToggleCollapsedRequested: root.sidebarCollapsed = !root.sidebarCollapsed
-            onNavigateRequested: function(pageId, qmlFile, properties) {
-                root.navigateTo(pageId, qmlFile, properties)
+            onNavigateRequested: function (pageId, qmlFile, properties) {
+                root.navigateTo(pageId, qmlFile, properties);
             }
             onAddLocationRequested: root.openAddLocation()
-            onAddSensorRequested: function(locationKey) { root.openAddSensor(locationKey) }
+            onAddSensorRequested: function (locationKey) {
+                root.openAddSensor(locationKey);
+            }
 
             Behavior on width {
-                NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
+                NumberAnimation {
+                    duration: 210
+                    easing.type: Easing.OutCubic
+                }
             }
         }
 
@@ -196,7 +262,8 @@ ApplicationWindow {
             DragHandler {
                 target: null
                 acceptedDevices: PointerDevice.Mouse
-                onActiveChanged: if (active) root.startSystemMove()
+                onActiveChanged: if (active)
+                    root.startSystemMove()
             }
 
             TapHandler {
@@ -227,8 +294,7 @@ ApplicationWindow {
                 StatusPill {
                     text: root.daemonApi ? root.daemonApi.state : I18n.t("app.unavailable", "Unavailable")
                     iconText: root.daemonApi && root.daemonApi.mqttConnected ? Icons.signal : Icons.plug
-                    accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success :
-                                 root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
+                    accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success : root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
                 }
             }
         }
@@ -254,11 +320,11 @@ ApplicationWindow {
                 source: "pages/NodeRed.qml"
                 onVisibleChanged: {
                     if (visible && status === Loader.Ready)
-                        nodeRedEnter.restart()
+                        nodeRedEnter.restart();
                 }
                 onLoaded: {
                     if (visible)
-                        nodeRedEnter.restart()
+                        nodeRedEnter.restart();
                 }
                 NumberAnimation on opacity {
                     id: nodeRedEnter
@@ -279,14 +345,36 @@ ApplicationWindow {
 
                 replaceEnter: Transition {
                     ParallelAnimation {
-                        NumberAnimation { property: "y"; from: 42; to: 0; duration: 240; easing.type: Easing.OutQuint }
-                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 220 }
+                        NumberAnimation {
+                            property: "y"
+                            from: 42
+                            to: 0
+                            duration: 240
+                            easing.type: Easing.OutQuint
+                        }
+                        NumberAnimation {
+                            property: "opacity"
+                            from: 0
+                            to: 1
+                            duration: 220
+                        }
                     }
                 }
                 replaceExit: Transition {
                     ParallelAnimation {
-                        NumberAnimation { property: "y"; from: 0; to: -24; duration: 170; easing.type: Easing.OutQuint }
-                        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 160 }
+                        NumberAnimation {
+                            property: "y"
+                            from: 0
+                            to: -24
+                            duration: 170
+                            easing.type: Easing.OutQuint
+                        }
+                        NumberAnimation {
+                            property: "opacity"
+                            from: 1
+                            to: 0
+                            duration: 160
+                        }
                     }
                 }
             }
@@ -333,14 +421,86 @@ ApplicationWindow {
         }
     }
 
-    MouseArea { anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 6; z: 1000; cursorShape: Qt.SizeHorCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.RightEdge) }
-    MouseArea { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 6; z: 1000; cursorShape: Qt.SizeHorCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.LeftEdge) }
-    MouseArea { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 6; z: 1000; cursorShape: Qt.SizeVerCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.TopEdge) }
-    MouseArea { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 6; z: 1000; cursorShape: Qt.SizeVerCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.BottomEdge) }
-    MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 12; height: 12; z: 1001; cursorShape: Qt.SizeFDiagCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.BottomRightCorner) }
-    MouseArea { anchors.left: parent.left; anchors.bottom: parent.bottom; width: 12; height: 12; z: 1001; cursorShape: Qt.SizeBDiagCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.BottomLeftCorner) }
-    MouseArea { anchors.right: parent.right; anchors.top: parent.top; width: 12; height: 12; z: 1001; cursorShape: Qt.SizeBDiagCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.TopRightCorner) }
-    MouseArea { anchors.left: parent.left; anchors.top: parent.top; width: 12; height: 12; z: 1001; cursorShape: Qt.SizeFDiagCursor; acceptedButtons: Qt.LeftButton; onPressed: root.startSystemResize(Qt.TopLeftCorner) }
+    MouseArea {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 6
+        z: 1000
+        cursorShape: Qt.SizeHorCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.RightEdge)
+    }
+    MouseArea {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 6
+        z: 1000
+        cursorShape: Qt.SizeHorCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.LeftEdge)
+    }
+    MouseArea {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 6
+        z: 1000
+        cursorShape: Qt.SizeVerCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.TopEdge)
+    }
+    MouseArea {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 6
+        z: 1000
+        cursorShape: Qt.SizeVerCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.BottomEdge)
+    }
+    MouseArea {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: 12
+        height: 12
+        z: 1001
+        cursorShape: Qt.SizeFDiagCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.BottomRightCorner)
+    }
+    MouseArea {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        width: 12
+        height: 12
+        z: 1001
+        cursorShape: Qt.SizeBDiagCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.BottomLeftCorner)
+    }
+    MouseArea {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        width: 12
+        height: 12
+        z: 1001
+        cursorShape: Qt.SizeBDiagCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.TopRightCorner)
+    }
+    MouseArea {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: 12
+        height: 12
+        z: 1001
+        cursorShape: Qt.SizeFDiagCursor
+        acceptedButtons: Qt.LeftButton
+        onPressed: root.startSystemResize(Qt.TopLeftCorner)
+    }
 
     component NotificationText: ColumnLayout {
         property string heading: ""
@@ -376,7 +536,8 @@ ApplicationWindow {
     }
 
     Rectangle {
-        parent: root.contentItem
+        objectName: "notificationToast"
+        parent: Overlay.overlay
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.topMargin: 54
@@ -384,8 +545,7 @@ ApplicationWindow {
         z: 998
         width: 320
         height: toastContent.implicitHeight + 28
-        visible: !notificationPanel.visible && (root.latestNotification !== null ||
-            (root.exportInProgress && !root.exportToastDismissed))
+        visible: !notificationPanel.visible && (root.latestNotification !== null || (root.exportInProgress && !root.exportToastDismissed))
         color: Theme.dialog
         border.color: Theme.border
         radius: 10
@@ -395,10 +555,8 @@ ApplicationWindow {
             x: 14
             y: 14
             width: parent.width - 60
-            heading: root.latestNotification ? root.latestNotification.heading
-                : I18n.t("common.exportingTelemetry", "Exporting telemetry")
-            detail: root.latestNotification ? root.latestNotification.detail
-                : I18n.t("common.writingExport", "Writing the export file…")
+            heading: root.latestNotification ? root.latestNotification.heading : I18n.t("common.exportingTelemetry", "Exporting telemetry")
+            detail: root.latestNotification ? root.latestNotification.detail : root.exportTarget + "\n" + root.exportStatus
             tone: root.latestNotification ? root.latestNotification.tone : "info"
         }
         WindowControl {
@@ -409,16 +567,16 @@ ApplicationWindow {
             Accessible.name: I18n.t("notifications.dismiss", "Dismiss notification")
             onClicked: {
                 if (root.latestNotification === null)
-                    root.exportToastDismissed = true
-                root.latestNotification = null
-                toastTimer.stop()
+                    root.exportToastDismissed = true;
+                root.latestNotification = null;
+                toastTimer.stop();
             }
         }
-
     }
 
     Popup {
         id: notificationPanel
+        z: 997
         objectName: "notificationPanel"
         parent: Overlay.overlay
         x: parent.width - width - 16
@@ -428,14 +586,34 @@ ApplicationWindow {
         padding: 16
         focus: true
         enter: Transition {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 170; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: 170
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.97
+                to: 1
+                duration: 170
+                easing.type: Easing.OutCubic
+            }
         }
         exit: Transition {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 }
+            NumberAnimation {
+                property: "opacity"
+                from: 1
+                to: 0
+                duration: 120
+            }
         }
         onAboutToShow: root.unreadNotifications = 0
-        background: Rectangle { color: Theme.dialog; radius: 10; border.color: Theme.border }
+        background: Rectangle {
+            color: Theme.dialog
+            radius: 10
+            border.color: Theme.border
+        }
 
         contentItem: ColumnLayout {
             spacing: 12
@@ -454,10 +632,11 @@ ApplicationWindow {
                     onClicked: notificationPanel.close()
                 }
             }
-            Text {
+            NotificationText {
+                Layout.fillWidth: true
                 visible: root.exportInProgress
-                text: I18n.t("common.exportingTelemetry", "Exporting telemetry")
-                color: Theme.accent
+                heading: I18n.t("common.exportingTelemetry", "Exporting telemetry")
+                detail: root.exportTarget + "\n" + root.exportStatus
             }
             Text {
                 visible: notificationHistory.count === 0 && !root.exportInProgress
@@ -492,16 +671,22 @@ ApplicationWindow {
         }
     }
 
-    AddLocation { id: locationDialog; appBackend: root.appBackend }
+    AddLocation {
+        id: locationDialog
+        appBackend: root.appBackend
+    }
     SensorPicker {
         id: sensorPicker
-        onSensorSelected: function(profile) {
-            close()
-            sensorDialog.targetLocation = targetLocation
-            sensorDialog.selectedProfile = profile
-            sensorDialog.resetForm()
-            sensorDialog.open()
+        onSensorSelected: function (profile) {
+            close();
+            sensorDialog.targetLocation = targetLocation;
+            sensorDialog.selectedProfile = profile;
+            sensorDialog.resetForm();
+            sensorDialog.open();
         }
     }
-    AddSensor { id: sensorDialog; appBackend: root.appBackend }
+    AddSensor {
+        id: sensorDialog
+        appBackend: root.appBackend
+    }
 }

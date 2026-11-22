@@ -1,39 +1,26 @@
-from __future__ import annotations
+from datetime import UTC, datetime, timedelta, timezone
 
-from kai_bridge_inspection.telemetry.history_range import resolve_nemosense_history_range
-
-_NANOSECONDS_PER_HOUR = 3_600_000_000_000
+from kai_bridge_inspection.telemetry.history_range import nemosense_clock_offset_ms
 
 
-def test_relative_history_window_anchors_to_latest_device_timestamp() -> None:
-    newest = 1_795_000_000_000_000_000
-    result = resolve_nemosense_history_range(
-        0,
-        0,
-        relative_hours=1,
-        clock_samples=[
-            (newest - 2_000_000_000, newest - 1_900_000_000),
-            (newest, newest + 100_000_000),
-        ],
-    )
-    assert result == (newest - _NANOSECONDS_PER_HOUR, newest)
+def test_skewed_nemosense_clock_aligns_with_latest_host_receipt() -> None:
+    jakarta = timezone(timedelta(hours=7))
+    observed = datetime(2026, 11, 22, 13, 26, tzinfo=jakarta)
+    reported = datetime(2026, 11, 19, 7, 47, 1, tzinfo=jakarta)
+    received_ns = int(observed.timestamp()) * 1_000_000_000
+    measured_ns = int(reported.timestamp()) * 1_000_000_000
+    offset_ms = nemosense_clock_offset_ms([
+        (measured_ns + 1_000_000_000, received_ns - 1_000_000_000),
+        (measured_ns, received_ns),
+    ])
+    display_time = datetime.fromtimestamp((measured_ns // 1_000_000 + offset_ms) / 1000, UTC)
+    assert display_time == observed
 
 
-def test_custom_history_window_shifts_by_median_device_clock_offset() -> None:
-    offset = -3_600_000_000_000
-    start = 1_795_000_000_000_000_000
-    end = start + _NANOSECONDS_PER_HOUR
-    result = resolve_nemosense_history_range(
-        start,
-        end,
-        clock_samples=[
-            (start + offset, start),
-            (start + 1_000_000_000 + offset, start + 1_000_000_000),
-            (start + 2_000_000_000 + offset, start + 2_000_000_000),
-        ],
-    )
-    assert result == (start + offset, end + offset)
+def test_ordinary_delivery_latency_does_not_shift_the_chart() -> None:
+    observed = 1_795_000_000_000_000_000
+    assert nemosense_clock_offset_ms([(observed - 2_000_000_000, observed)]) == 0
 
 
-def test_unbounded_history_range_is_preserved_without_samples() -> None:
-    assert resolve_nemosense_history_range(0, 0, clock_samples=[]) == (0, 0)
+def test_missing_clock_evidence_does_not_shift_the_chart() -> None:
+    assert nemosense_clock_offset_ms([(0, 100), (100, 0)]) == 0

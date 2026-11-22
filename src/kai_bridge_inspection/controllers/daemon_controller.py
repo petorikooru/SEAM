@@ -9,13 +9,16 @@ canonical JSON over named WebSocket endpoints.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+from collections import defaultdict, deque
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtNetwork import QAbstractSocket
+from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Slot
+from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 from PySide6.QtWebSockets import QWebSocket, QWebSocketProtocol
 
 from kai_bridge_inspection.domain.enums import DropPolicy
@@ -29,6 +32,23 @@ from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRep
 LOGGER = logging.getLogger(__name__)
 
 
+def _live_batch(points: Sequence[TelemetryPoint], limit: int = 1_000) -> tuple[TelemetryPoint, ...]:
+    if len(points) <= limit:
+        return tuple(points)
+    channels: dict[tuple[str, str], deque[int]] = defaultdict(deque)
+    for index, point in enumerate(points):
+        channels[(point.device_id, point.metric_name)].append(index)
+    # Round-robin newest points across channels, then restore commit order.
+    active = deque(sorted(channels.values(), key=lambda indexes: indexes[-1], reverse=True))
+    selected: list[int] = []
+    while active and len(selected) < limit:
+        indexes = active.popleft()
+        selected.append(indexes.pop())
+        if indexes:
+            active.append(indexes)
+    return tuple(points[index] for index in sorted(selected))
+
+
 class DaemonController(QObject):
     """Connect Node-RED WebSocket Out endpoints to the existing widget facade."""
 
@@ -36,6 +56,8 @@ class DaemonController(QObject):
     statusChanged = Signal("QVariant")
     telemetryBatch = Signal("QVariant")
     errorOccurred = Signal(str)
+    nodeRedReady = Signal(QUrl, str)
+    nodeRedInstallNeeded = Signal()
     _batchCommitted = Signal(object)
 
     def __init__(
@@ -46,6 +68,8 @@ class DaemonController(QObject):
     ) -> None:
         super().__init__(parent)
         self._settings = settings
+        self._node_red_probe: QTcpSocket | None = None
+        self._node_red_probe_url = QUrl()
         self._state = "STOPPED"
         self._running = False
         self._collection_enabled = False
@@ -106,6 +130,99 @@ class DaemonController(QObject):
     def isEndpointConnected(self, endpoint: str) -> bool:
         normalized = endpoint.strip().strip("/")
         return bool(normalized and normalized in self._connected_endpoints)
+
+    @Slot()
+    def connectStreams(self) -> None:
+        self._close_sockets()
+        self.connectNodeRed(
+            self._settings.get_setting("nr_address", "127.0.0.1"),
+            self._settings.get_setting("nr_port", "1880"),
+        )
+        self.startCollection()
+
+    @Slot(str, str)
+    def connectNodeRed(self, address: str, port: str) -> None:
+        if address == "::1":
+            address = "[::1]"
+        url = QUrl(address if "://" in address else "http://" + address)
+        if (not url.isValid() or url.scheme() not in {"http", "https"} or not url.host()
+                or url.userInfo() or not port.isdecimal() or not 1 <= int(port) <= 65535):
+            self.nodeRedReady.emit(QUrl(), "Enter a valid Node-RED HTTP or HTTPS host and port.")
+            return
+        url.setPort(int(port))
+        if self._node_red_probe is not None:
+            if self._node_red_probe_url == url:
+                return
+            self._node_red_probe.deleteLater()
+            self._node_red_probe = None
+        if url.host().lower() not in {"localhost", "127.0.0.1", "::1"}:
+            self.nodeRedReady.emit(url, "")
+            return
+
+        probe = QTcpSocket(self)
+        self._node_red_probe = probe
+        self._node_red_probe_url = url
+        timer = QTimer(probe)
+        timer.setInterval(500)
+        timer.setSingleShot(True)
+        attempts = 0
+        launched = False
+
+        def finish(error: str = "", install: bool = False) -> None:
+            if self._node_red_probe is not probe:
+                return
+            self._node_red_probe = None
+            probe.deleteLater()
+            self.nodeRedReady.emit(url, error)
+            if install:
+                self.nodeRedInstallNeeded.emit()
+
+        def poll() -> None:
+            if self._node_red_probe is not probe:
+                return
+            probe.abort()
+            probe.connectToHost(url.host(), url.port())
+            timer.start()
+
+        def retry() -> None:
+            nonlocal attempts, launched
+            attempts += 1
+            if not launched:
+                program = shutil.which("node-red") if os.name != "nt" else None
+                args = ["--port", str(url.port())]
+                if os.name == "nt":
+                    shim = shutil.which("node-red.cmd")
+                    npm_dir = Path(shim).parent if shim else Path(os.environ.get("APPDATA", Path.home())) / "npm"
+                    script = npm_dir / "node_modules" / "node-red" / "red.js"
+                    if script.is_file():
+                        program = shutil.which("node.exe")
+                        args.insert(0, str(script))
+                if not program:
+                    finish("Node-RED or its Node.js runtime was not found.", install=True)
+                    return
+                process = QProcess()
+                process.setProgram(program)
+                process.setArguments(args)
+                process.setStandardOutputFile(QProcess.nullDevice())
+                process.setStandardErrorFile(QProcess.nullDevice())
+                result = process.startDetached()
+                launched = result[0] if isinstance(result, tuple) else result
+                if not launched:
+                    finish("Node-RED could not be started.")
+                    return
+            if attempts >= 40:
+                finish("Node-RED did not start listening on the configured port.")
+                return
+            poll()
+
+        def connected() -> None:
+            timer.stop()
+            finish()
+            self._ensure_connections()
+
+        probe.connected.connect(connected)
+        timer.timeout.connect(retry)
+        poll()
 
     @Slot()
     def startDaemon(self) -> None:
@@ -271,7 +388,7 @@ class DaemonController(QObject):
         self.stateChanged.emit()
 
     def _on_batch_written(self, points: Sequence[TelemetryPoint]) -> None:
-        self._batchCommitted.emit(tuple(points[-1_000:]))
+        self._batchCommitted.emit(_live_batch(points))
 
     @Slot(object)
     def _publish_committed_batch(self, raw_points: object) -> None:

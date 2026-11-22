@@ -49,7 +49,8 @@ def test_node_red_settings_replace_desktop_broker_controls() -> None:
     add_sensor = (qml_root / "dialogs" / "AddSensor.qml").read_text(encoding="utf-8")
     sensor_settings = (qml_root / "dialogs" / "SensorSettings.qml").read_text(encoding="utf-8")
 
-    assert "MQTT ownership" in settings
+    assert "MQTT ownership" not in settings
+    assert "DaemonPanel" in settings
     assert "saveProfileSensor" in add_sensor
     assert "updateProfileSensor" in sensor_settings
     assert "BrokerComboBox" not in sensor_settings

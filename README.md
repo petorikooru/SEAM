@@ -150,9 +150,9 @@ metric, add a Function output, a WebSocket listener, and a matching SEAM row.
 ## History, exports, and notifications
 
 - Open **History** on a sensor to view stored numeric readings. The dialog starts at **Last 1 Hour**. Choose a preset or set a custom range with the local-time calendar and hour/minute controls, then click **Apply**. The end minute is included.
-- **Select** zooms to a box, **Pan** moves within the applied time range, and **Reset** restores that range. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. For motion metrics, **Full Y** shows ±8 g for acceleration or ±90° for inclination. **Auto Y** fits the visible readings.
+- **Select** reloads stored readings for the dragged time interval. If a series exceeds 2,000 points, the dialog labels the sampled view and you can select a narrower interval. **Pan** moves within the loaded range and **Reset** restores the original overview. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. For motion metrics, **Full Y** shows ±8 g for acceleration or ±90° for inclination. **Auto Y** fits the visible readings.
 - Gray bands mark detected **Data loss** between readings or **No recorded data** at either end of the selected range. Hover for the local-time interval.
-- **Export All Parameters** saves every stored reading for the sensor in the chosen range as **CSV** or **Excel (.xlsx)**. Excel exports create one visible worksheet per metric, preserve exact UTC nanosecond timestamps as text, include a local-time column, and embed a native chart for numeric metrics. Charts are min/max-downsampled to keep workbooks responsive; the underlying worksheet retains every matching reading. Excel generation streams rows in constant-memory mode on the background export worker.
+- In **History**, **Export All Parameters** saves every stored reading for the sensor in the visible time range as **Split Excel workbooks (.zip)**, a single **Excel workbook (.xlsx)**, or **CSV**. For long, high-rate recordings, extract the ZIP and open its numbered workbooks individually. Each contains at most 200,000 readings. CSV is faster for large raw-data exports. Excel exports create one visible worksheet per metric, preserve exact UTC nanosecond timestamps as text, include a local-time column, and embed a native chart for numeric metrics. Charts are min/max-downsampled to keep workbooks responsive; the underlying worksheet retains every matching reading. Excel generation streams rows in constant-memory mode on the background export worker.
 - Open **Notifications** beside the window controls to see the latest 50 notices from this session. Sensor disconnect and reconnect notices track live telemetry activity. The first reading establishes a silent baseline.
 
 See [telemetry storage](docs/telemetry-storage.md) for sampling, export format, and history performance troubleshooting.
@@ -206,3 +206,14 @@ python -m json.tool nodered/flows/spbv1.0-kai-bridge.json > /dev/null
 - `docs/mqtt-broker-troubleshooting.md`
 - `docs/sparkplug-b.md`
 - `nodered/README.md`
+
+**Settings** groups appearance, language, and release updates on the left,
+and Node-RED, database, export, and collection options on the right. Small
+windows stack the groups vertically. The update check reads published stable
+GitHub releases. Windows x64 can open a verified installer when the release
+includes one.
+
+When connecting to a local Node-RED instance from the editor or stream controls,
+SEAM checks the configured port and starts the installed Node-RED command if
+needed. If the command is missing, the app offers the official installation
+guide. Node-RED uses its normal user directory and existing flows.

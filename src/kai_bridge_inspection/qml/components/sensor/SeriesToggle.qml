@@ -21,8 +21,7 @@ CheckBox {
         y: (control.height - height) / 2
         radius: 4
         color: control.checked ? control.seriesColor : "transparent"
-        border.color: control.visualFocus ? Theme.text
-                      : control.checked || control.hovered ? control.seriesColor : Theme.borderLight
+        border.color: control.visualFocus ? Theme.text : control.checked || control.hovered ? control.seriesColor : Theme.borderLight
         border.width: control.visualFocus ? 2 : 1
 
         LucideIcon {

@@ -15,20 +15,20 @@ Rectangle {
     property string contextSensorName: ""
 
     signal navigateRequested(string pageId, string qmlFile, var properties)
-    signal addLocationRequested()
+    signal addLocationRequested
     signal addSensorRequested(string locationKey)
-    signal toggleCollapsedRequested()
+    signal toggleCollapsedRequested
 
     color: Theme.sidebarBg
 
     readonly property string searchTerm: searchText.trim().toLowerCase()
     readonly property var searchIndex: {
-        const revision = dataRevision
-        return appBackend ? appBackend.getSidebarSearchIndex() : ({})
+        const revision = dataRevision;
+        return appBackend ? appBackend.getSidebarSearchIndex() : ({});
     }
 
     function locationMatches(locationKey) {
-        return !searchTerm || (searchIndex[locationKey] || "").includes(searchTerm)
+        return !searchTerm || (searchIndex[locationKey] || "").includes(searchTerm);
     }
 
     component StyledMenu: Menu {
@@ -85,21 +85,25 @@ Rectangle {
         StyledMenuItem {
             iconText: Icons.edit
             text: I18n.t("nav.editLocation", "Edit location")
-            onTriggered: sidebarRoot.navigateRequested(
-                "loc_" + sidebarRoot.contextLocationKey,
-                "pages/Location.qml",
-                {"locationName": sidebarRoot.contextLocationKey, "isEditing": true}
-            )
+            onTriggered: sidebarRoot.navigateRequested("loc_" + sidebarRoot.contextLocationKey, "pages/Location.qml", {
+                "locationName": sidebarRoot.contextLocationKey,
+                "isEditing": true
+            })
         }
-        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.border } }
+        MenuSeparator {
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: Theme.border
+            }
+        }
         StyledMenuItem {
             iconText: Icons.trash
             text: I18n.t("nav.deleteLocation", "Delete location")
             danger: true
             onTriggered: {
                 if (sidebarRoot.appBackend)
-                    sidebarRoot.appBackend.deleteLocation(sidebarRoot.contextLocationKey)
-                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {})
+                    sidebarRoot.appBackend.deleteLocation(sidebarRoot.contextLocationKey);
+                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {});
             }
         }
     }
@@ -109,21 +113,25 @@ Rectangle {
         StyledMenuItem {
             iconText: Icons.edit
             text: I18n.t("nav.editSensor", "Edit sensor")
-            onTriggered: sidebarRoot.navigateRequested(
-                "sensor_" + sidebarRoot.contextSensorName,
-                "pages/Sensor.qml",
-                {"sensorName": sidebarRoot.contextSensorName, "isEditing": true}
-            )
+            onTriggered: sidebarRoot.navigateRequested("sensor_" + sidebarRoot.contextSensorName, "pages/Sensor.qml", {
+                "sensorName": sidebarRoot.contextSensorName,
+                "isEditing": true
+            })
         }
-        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.border } }
+        MenuSeparator {
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: Theme.border
+            }
+        }
         StyledMenuItem {
             iconText: Icons.trash
             text: I18n.t("nav.deleteSensor", "Delete sensor")
             danger: true
             onTriggered: {
                 if (sidebarRoot.appBackend)
-                    sidebarRoot.appBackend.deleteSensor(sidebarRoot.contextSensorName)
-                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {})
+                    sidebarRoot.appBackend.deleteSensor(sidebarRoot.contextSensorName);
+                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {});
             }
         }
     }
@@ -140,8 +148,8 @@ Rectangle {
         property bool expandable: false
         property bool expanded: false
 
-        signal rightClicked()
-        signal expansionRequested()
+        signal rightClicked
+        signal expansionRequested
 
         Layout.fillWidth: true
         Layout.preferredHeight: sidebarRoot.collapsed ? 46 : 42
@@ -184,15 +192,19 @@ Rectangle {
                         size: Theme.iconSizeSmall
                         color: control.active ? Theme.accentText : Theme.subText
                         rotation: control.expanded ? 90 : 0
-                        Behavior on rotation { NumberAnimation { duration: 150 } }
+                        Behavior on rotation {
+                            NumberAnimation {
+                                duration: 150
+                            }
+                        }
                     }
 
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: function(mouse) {
-                            control.expansionRequested()
-                            mouse.accepted = true
+                        onClicked: function (mouse) {
+                            control.expansionRequested();
+                            mouse.accepted = true;
                         }
                     }
                 }
@@ -201,11 +213,13 @@ Rectangle {
 
         background: Rectangle {
             radius: 10
-            color: control.active ? Theme.accent :
-                   control.down ? Theme.controlPressed :
-                   control.hovered ? Theme.controlHover : "transparent"
+            color: control.active ? Theme.accent : control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : "transparent"
             border.color: control.active ? Theme.accent : "transparent"
-            Behavior on color { ColorAnimation { duration: 130 } }
+            Behavior on color {
+                ColorAnimation {
+                    duration: 130
+                }
+            }
         }
 
         TapHandler {
@@ -403,10 +417,8 @@ Rectangle {
 
                         property string locationKey: String(modelData)
                         property var locationData: {
-                            const revision = sidebarRoot.dataRevision
-                            return sidebarRoot.appBackend
-                                    ? sidebarRoot.appBackend.getLocationData(locationKey)
-                                    : ({})
+                            const revision = sidebarRoot.dataRevision;
+                            return sidebarRoot.appBackend ? sidebarRoot.appBackend.getLocationData(locationKey) : ({});
                         }
                         property var sensors: locationData.sensors || []
                         property bool expanded: true
@@ -423,15 +435,13 @@ Rectangle {
                             active: sidebarRoot.activePage === "loc_" + locationDelegate.locationKey
                             expandable: locationDelegate.sensors.length > 0
                             expanded: locationDelegate.expanded
-                            onClicked: sidebarRoot.navigateRequested(
-                                "loc_" + locationDelegate.locationKey,
-                                "pages/Location.qml",
-                                {"locationName": locationDelegate.locationKey}
-                            )
+                            onClicked: sidebarRoot.navigateRequested("loc_" + locationDelegate.locationKey, "pages/Location.qml", {
+                                "locationName": locationDelegate.locationKey
+                            })
                             onExpansionRequested: locationDelegate.expanded = !locationDelegate.expanded
                             onRightClicked: {
-                                sidebarRoot.contextLocationKey = locationDelegate.locationKey
-                                locationMenu.popup()
+                                sidebarRoot.contextLocationKey = locationDelegate.locationKey;
+                                locationMenu.popup();
                             }
                         }
 
@@ -451,15 +461,13 @@ Rectangle {
                                     indent: sidebarRoot.collapsed ? 0 : 14
                                     active: sidebarRoot.activePage === "sensor_" + String(modelData)
                                     subtle: !active
-                                    onClicked: sidebarRoot.navigateRequested(
-                                        "sensor_" + String(modelData),
-                                        "pages/Sensor.qml",
-                                        {"sensorName": String(modelData)}
-                                    )
+                                    onClicked: sidebarRoot.navigateRequested("sensor_" + String(modelData), "pages/Sensor.qml", {
+                                        "sensorName": String(modelData)
+                                    })
                                     onRightClicked: {
-                                        sidebarRoot.contextLocationKey = locationDelegate.locationKey
-                                        sidebarRoot.contextSensorName = String(modelData)
-                                        sensorMenu.popup()
+                                        sidebarRoot.contextLocationKey = locationDelegate.locationKey;
+                                        sidebarRoot.contextSensorName = String(modelData);
+                                        sensorMenu.popup();
                                     }
                                 }
                             }
@@ -539,8 +547,7 @@ Rectangle {
 
             background: Rectangle {
                 radius: 10
-                color: addLocationButton.down ? Theme.accentPressed :
-                       addLocationButton.hovered ? Theme.accentHover : Theme.accent
+                color: addLocationButton.down ? Theme.accentPressed : addLocationButton.hovered ? Theme.accentHover : Theme.accent
             }
 
             ToolTip.visible: sidebarRoot.collapsed && addLocationButton.hovered

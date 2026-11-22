@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
+from io import BytesIO
 from pathlib import Path
+from threading import Event
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
+
+import pytest
 
 from kai_bridge_inspection.domain.models import HistoricalQuery, TelemetryPoint
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
@@ -166,3 +171,55 @@ def test_xlsx_export_groups_metrics_for_all_device_export(tmp_path: Path) -> Non
         # The metric worksheet is deliberately compact: eight useful columns,
         # with transport metadata stored once in Export Metadata.
         assert "sparkplug_sequence" in ET.tostring(acc_x, encoding="unicode")
+
+
+def test_export_progress_identifies_channel_and_final_row_count(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    repository.write_batch([_point(1, "ACC/PITCH", 1.0), _point(2, "ACC/ROLL", 2.0)])
+    service = TelemetryQueryService(repository)
+    query = HistoricalQuery(device_id="sensor-01")
+    for extension, writer in (("csv", service.export_csv), ("xlsx", service.export_xlsx)):
+        events: list[tuple[str, str, str, int]] = []
+
+        def progress(stage: str, device: str, metric: str, rows: int) -> None:
+            events.append((stage, device, metric, rows))
+
+        assert writer(tmp_path / f"export.{extension}", query, progress=progress) == 2
+        assert events[0] == ("rows", "sensor-01", "ACC/PITCH", 1)
+        assert events[-1] == ("finalize", "", "", 2)
+
+def test_split_excel_preserves_every_timestamp_across_workbooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("kai_bridge_inspection.telemetry.query_service._EXCEL_ARCHIVE_PART_ROWS", 2)
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    timestamps = [1_795_000_000_000_000_001 + index for index in range(5)]
+    repository.write_batch([_point(timestamp, "ACC/X", i) for i, timestamp in enumerate(timestamps)])
+    path = tmp_path / "data.zip"
+    query = HistoricalQuery(device_id="sensor-01")
+    service = TelemetryQueryService(repository)
+    assert service.export_xlsx_archive(path, query) == len(timestamps)
+
+    actual = []
+    with ZipFile(path) as archive:
+        assert archive.namelist() == [f"telemetry-{i:03}.xlsx" for i in range(1, 4)]
+        for name in archive.namelist():
+            with ZipFile(BytesIO(archive.read(name))) as workbook:
+                assert workbook.testzip() is None
+                cells = _sheet_xml(workbook, 1).findall(".//x:c", _NS)
+                actual.extend(
+                    int(cell.findtext("x:is/x:t", namespaces=_NS) or "0")
+                    for cell in cells if cell.get("r") in {"B2", "B3"}
+                )
+    assert actual == timestamps
+
+    stop = Event()
+
+    def cancel_after_first_workbook(stage: str, _device: str, _metric: str, rows: int) -> None:
+        if stage == "finalize" and rows > 2:
+            stop.set()
+
+    saved = path.read_bytes()
+    with pytest.raises(CancelledError):
+        service.export_xlsx_archive(path, query, stop, cancel_after_first_workbook)
+    assert path.read_bytes() == saved

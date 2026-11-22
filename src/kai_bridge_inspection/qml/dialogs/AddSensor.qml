@@ -15,23 +15,23 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
-    Overlay.modal: Rectangle { color: "#B8000000" }
+    Overlay.modal: Rectangle {
+        color: "#B8000000"
+    }
 
     property string targetLocation: ""
     property string selectedProfile: "nemosense"
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property bool compact: width < 680
 
-    readonly property string selectedFamily: selectedProfile === "custom"
-        ? I18n.t("sensorStreams.custom", "Custom")
-        : selectedProfile.indexOf("beandevice_") === 0 ? "BeanDevice" : "NemoSense"
+    readonly property string selectedFamily: selectedProfile === "custom" ? I18n.t("sensorStreams.custom", "Custom") : selectedProfile.indexOf("beandevice_") === 0 ? "BeanDevice" : "NemoSense"
 
     function resetForm() {
-        nameField.text = ""
-        descField.text = ""
-        deviceIdField.text = ""
-        streamForm.load(selectedProfile, [])
-        errorLabel.text = ""
+        nameField.text = "";
+        descField.text = "";
+        deviceIdField.text = "";
+        streamForm.load(selectedProfile, []);
+        errorLabel.text = "";
     }
 
     onOpened: nameField.forceActiveFocus()
@@ -41,21 +41,41 @@ Popup {
         enabled: dialog.opened
         function onNotificationRaised(title, message) {
             if (title === "Sensor error")
-                errorLabel.text = message
+                errorLabel.text = message;
         }
     }
 
     enter: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 210; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.97
+                to: 1
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
         }
     }
 
     exit: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; to: 0; duration: 140 }
-            NumberAnimation { property: "scale"; to: 0.98; duration: 140 }
+            NumberAnimation {
+                property: "opacity"
+                to: 0
+                duration: 140
+            }
+            NumberAnimation {
+                property: "scale"
+                to: 0.98
+                duration: 140
+            }
         }
     }
 
@@ -98,7 +118,9 @@ Popup {
                     font.bold: true
                 }
                 Text {
-                    text: I18n.format("addSensor.subtitle", {"location": dialog.targetLocation || I18n.t("addSensor.selectedLocation", "the selected location")}, "Register a telemetry source at " + (dialog.targetLocation || "the selected location") + ".")
+                    text: I18n.format("addSensor.subtitle", {
+                        "location": dialog.targetLocation || I18n.t("addSensor.selectedLocation", "the selected location")
+                    }, "Register a telemetry source at " + (dialog.targetLocation || "the selected location") + ".")
                     color: Theme.subText
                     font.pixelSize: 13
                     elide: Text.ElideRight
@@ -169,12 +191,20 @@ Popup {
                         anchors.margins: 15
                         spacing: 14
 
-                        StepBadge { numberText: "1"; Layout.alignment: Qt.AlignTop }
+                        StepBadge {
+                            numberText: "1"
+                            Layout.alignment: Qt.AlignTop
+                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 10
-                            Text { text: I18n.t("addSensor.identity", "Sensor identity"); color: Theme.text; font.pixelSize: 16; font.bold: true }
+                            Text {
+                                text: I18n.t("addSensor.identity", "Sensor identity")
+                                color: Theme.text
+                                font.pixelSize: 16
+                                font.bold: true
+                            }
 
                             GridLayout {
                                 Layout.fillWidth: true
@@ -185,7 +215,9 @@ Popup {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    FieldLabel { hint: I18n.t("addSensor.sensorName", "Sensor name") + " *" }
+                                    FieldLabel {
+                                        hint: I18n.t("addSensor.sensorName", "Sensor name") + " *"
+                                    }
                                     WinTextField {
                                         id: nameField
                                         Layout.fillWidth: true
@@ -197,7 +229,9 @@ Popup {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    FieldLabel { hint: I18n.t("addSensor.location", "Location") }
+                                    FieldLabel {
+                                        hint: I18n.t("addSensor.location", "Location")
+                                    }
                                     Rectangle {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 42
@@ -218,7 +252,9 @@ Popup {
                                 }
                             }
 
-                            FieldLabel { hint: I18n.t("addSensor.description", "Description") }
+                            FieldLabel {
+                                hint: I18n.t("addSensor.description", "Description")
+                            }
                             WinTextArea {
                                 id: descField
                                 Layout.fillWidth: true
@@ -242,14 +278,24 @@ Popup {
                         anchors.margins: 15
                         spacing: 14
 
-                        StepBadge { numberText: "2"; Layout.alignment: Qt.AlignTop }
+                        StepBadge {
+                            numberText: "2"
+                            Layout.alignment: Qt.AlignTop
+                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 10
-                            Text { text: dialog.selectedFamily; color: Theme.text; font.pixelSize: 16; font.bold: true }
+                            Text {
+                                text: dialog.selectedFamily
+                                color: Theme.text
+                                font.pixelSize: 16
+                                font.bold: true
+                            }
 
-                            FieldLabel { hint: I18n.t("addSensor.deviceId", "Node-RED device_id") + " *" }
+                            FieldLabel {
+                                hint: I18n.t("addSensor.deviceId", "Node-RED device_id") + " *"
+                            }
                             WinTextField {
                                 id: deviceIdField
                                 Layout.fillWidth: true
@@ -267,7 +313,11 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                LucideIcon { icon: Icons.nodeRed; color: Theme.info; size: Theme.iconSizeSmall }
+                                LucideIcon {
+                                    icon: Icons.nodeRed
+                                    color: Theme.info
+                                    size: Theme.iconSizeSmall
+                                }
                                 Text {
                                     text: I18n.t("addSensor.nodeRedHelp", "The device_id must match Node-RED JSON. The WebSocket path must match this sensor's WebSocket Listener/Out path. MQTT remains configured only in Node-RED.")
                                     color: Theme.subText
@@ -291,7 +341,11 @@ Popup {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: Theme.divider
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -312,28 +366,21 @@ Popup {
 
             WinButton {
                 id: saveBtn
-                iconName: Icons.save; text: I18n.t("addSensor.create", "Add sensor")
+                iconName: Icons.save
+                text: I18n.t("addSensor.create", "Add sensor")
                 isAccent: true
                 Layout.preferredWidth: 132
                 enabled: nameField.text.trim().length > 0 && deviceIdField.text.trim().length > 0
 
                 onClicked: {
-                    errorLabel.text = ""
-                    const success = dialog.appBackend ? dialog.appBackend.saveProfileSensor(
-                        nameField.text.trim(),
-                        descField.text.trim(),
-                        deviceIdField.text.trim(),
-                        dialog.targetLocation,
-                        streamForm.profile,
-                        streamForm.values(),
-                        streamForm.acquisition
-                    ) : false
+                    errorLabel.text = "";
+                    const success = dialog.appBackend ? dialog.appBackend.saveProfileSensor(nameField.text.trim(), descField.text.trim(), deviceIdField.text.trim(), dialog.targetLocation, streamForm.profile, streamForm.values(), streamForm.acquisition) : false;
 
                     if (success) {
-                        dialog.close()
-                        dialog.resetForm()
+                        dialog.close();
+                        dialog.resetForm();
                     } else if (!errorLabel.text) {
-                        errorLabel.text = I18n.t("addSensor.saveError", "Check the sensor name, device ID, and metric paths.")
+                        errorLabel.text = I18n.t("addSensor.saveError", "Check the sensor name, device ID, and metric paths.");
                     }
                 }
             }

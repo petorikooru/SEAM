@@ -34,7 +34,7 @@ from kai_bridge_inspection.settings.repository import (
     SettingsRepository,
     sensor_acquisition_mode,
 )
-from kai_bridge_inspection.telemetry.history_range import resolve_nemosense_history_range
+from kai_bridge_inspection.telemetry.history_range import nemosense_clock_offset_ms
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
 from kai_bridge_inspection.telemetry.retention import history_outage_threshold_seconds
 from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRepository
@@ -86,6 +86,9 @@ class BackendController(QObject):
     sensorConnectionChanged = Signal(str, bool)
     notificationRaised = Signal(str, str)
     csvExportStarted = Signal()
+    exportScope = Signal(str, str, str)
+    exportProgress = Signal(str, str, str, int)
+    exportRowCount = Signal(int)
     csvExportFinished = Signal(str)
 
     def __init__(
@@ -978,7 +981,7 @@ class BackendController(QObject):
     ) -> bool:
         return self._export(
             filepath, self._sensor_to_device.get(sensor_name, sensor_name),
-            start_time, end_time, file_format or "csv", include_end_second=bool(file_format),
+            start_time, end_time, file_format or "csv", include_end_second=bool(file_format), sensor_name=sensor_name,
         )
 
     @Slot(result="QVariant")
@@ -1091,11 +1094,6 @@ class BackendController(QObject):
 
     @Slot(str, str, int, result=int)
     def requestHistoryHours(self, sensor_name: str, metrics: str, hours: int) -> int:
-        sensor = self.settings.get_sensor(sensor_name)
-        if hours > 0 and sensor is not None and sensor.profile == "nemosense":
-            # NemoSense may have NTP disabled. Resolve relative windows against
-            # its newest stored measurement instead of the workstation clock.
-            return self._request_history(sensor_name, metrics, 0, 0, relative_hours=hours)
         end_ns = time.time_ns()
         start_ns = end_ns - hours * 3600 * 1_000_000_000 if hours > 0 else 0
         return self._request_history(sensor_name, metrics, start_ns, end_ns if hours > 0 else 0)
@@ -1106,9 +1104,32 @@ class BackendController(QObject):
             sensor_name, metrics, int(start) * 1_000_000_000, int(end) * 1_000_000_000 + 999_999_999
         )
 
+    @Slot(str, str, float, float, result=int)
+    @Slot(str, str, float, float, float, result=int)
+    def requestHistorySelection(
+        self, sensor_name: str, metrics: str, start_ms: float, end_ms: float, offset_ms: float = 0,
+    ) -> int:
+        return self._request_history(
+            sensor_name, metrics, int(start_ms) * 1_000_000, int(end_ms) * 1_000_000 + 999_999,
+            selection=True, offset_ms=int(offset_ms),
+        )
+
+    @Slot(str, str, float, float, str, result=bool)
+    @Slot(str, str, float, float, str, float, result=bool)
+    def exportHistoryRange(
+        self, filepath: str, sensor_name: str, start_ms: float, end_ms: float, file_format: str,
+        offset_ms: float = 0,
+    ) -> bool:
+        return self._export(
+            filepath, self._sensor_to_device.get(sensor_name, sensor_name), 0, 0, file_format,
+            bounds_ns=((int(start_ms) - int(offset_ms)) * 1_000_000,
+                       (int(end_ms) - int(offset_ms)) * 1_000_000 + 999_999),
+            sensor_name=sensor_name,
+        )
+
     def _request_history(
         self, sensor_name: str, metrics: str, start_ns: int, end_ns: int,
-        *, relative_hours: int | None = None,
+        *, selection: bool = False, offset_ms: int = 0,
     ) -> int:
         self._history_cancel.set()
         cancel = self._history_cancel = Event()
@@ -1126,24 +1147,16 @@ class BackendController(QObject):
             started_at = time.perf_counter()
             reported = 0
             results = []
-            effective_start_ns, effective_end_ns = start_ns, end_ns
-            if sensor_profile == "nemosense" and (
-                relative_hours is not None or (start_ns > 0 and end_ns > 0)
-            ):
-                # Read the newest row for each metric once. Use the selected
-                # series so unrelated diagnostics cannot move the motion
-                # chart's time window.
+            display_offset_ms = offset_ms
+            if not selection and sensor_profile == "nemosense":
                 latest = self.telemetry_repository.latest_values(device_id, 2_000)
-                selected_latest = [point for point in latest if point.metric_name in selected]
-                clock_points = selected_latest or list(latest)
-                effective_start_ns, effective_end_ns = resolve_nemosense_history_range(
-                    start_ns,
-                    end_ns,
-                    relative_hours=relative_hours,
-                    clock_samples=(
-                        (point.timestamp_ns, point.received_timestamp_ns) for point in clock_points
-                    ),
+                clock_points = [point for point in latest if point.metric_name in selected] or latest
+                display_offset_ms = nemosense_clock_offset_ms(
+                    (point.timestamp_ns, point.received_timestamp_ns) for point in clock_points
                 )
+            shift_ns = display_offset_ms * 1_000_000
+            effective_start_ns = max(1, start_ns - shift_ns) if start_ns else 0
+            effective_end_ns = max(1, end_ns - shift_ns) if end_ns else 0
             for index, metric in enumerate(selected):
                 def progress(percent: int) -> None:
                     nonlocal reported
@@ -1155,8 +1168,13 @@ class BackendController(QObject):
                 metric_started = time.perf_counter()
                 series_result = self._history_series(
                     device_id, metric, effective_start_ns, effective_end_ns,
-                    cancel, progress, sensor_profile
+                    cancel, progress, sensor_profile, selection=selection, offset_ms=display_offset_ms,
                 )
+                series_result.update({
+                    "rangeStartMs": start_ns // 1_000_000 if start_ns else None,
+                    "rangeEndMs": end_ns // 1_000_000 if end_ns else None,
+                    "clockOffsetMs": display_offset_ms,
+                })
                 results.append(series_result)
                 LOGGER.debug(
                     "History request %s metric %s returned %s points in %.3fs",
@@ -1194,6 +1212,7 @@ class BackendController(QObject):
     def _history_series(
         self, device_id: str, metric: str, start_ns: int, end_ns: int, cancel: Event | None = None,
         progress: Callable[[int], None] | None = None, sensor_profile: str = "",
+        *, selection: bool = False, offset_ms: int = 0,
     ) -> dict[str, object]:
         aliases = {
             "BATTERY": ("BATTERY", "BAT_FUEL_GAUGE_REPSOC"),
@@ -1211,14 +1230,19 @@ class BackendController(QObject):
             )
             gaps: list[tuple[int, int]] = []
             outage_threshold = history_outage_threshold_seconds(sensor_profile, metric)
-            points = self.telemetry_repository.sample_history(
-                query,
-                cancel,
-                progress,
-                gaps,
-                outage_threshold_seconds=outage_threshold,
-                stream_scan=(sensor_profile == "nemosense"),
-            )
+            sampled = not selection
+            if selection:
+                points = self.telemetry_repository.read_history_selection(query, cancel)
+                sampled = len(points) > query.max_points
+            if sampled:
+                points = self.telemetry_repository.sample_history(
+                    query, cancel, progress, gaps,
+                    outage_threshold_seconds=outage_threshold,
+                )
+            else:
+                threshold_ns = int(outage_threshold * 1_000_000_000)
+                gaps = [(left[0], right[0]) for left, right in pairwise(points)
+                        if right[0] - left[0] >= threshold_ns]
             if points:
                 actual_metric = candidate
                 break
@@ -1229,19 +1253,18 @@ class BackendController(QObject):
                 "empty": True,
                 "hint": f"No stored numeric points found for {metric}.",
             }
-        qpoints = [(timestamp / 1_000_000, float(value)) for timestamp, value in points]
+        qpoints = [(timestamp / 1_000_000 + offset_ms, float(value)) for timestamp, value in points]
         values = [point[1] for point in qpoints]
         return {
             "count": len(qpoints),
+            "sampled": sampled,
             "metric": actual_metric,
             "requestedMetric": metric,
             "empty": False,
-            "rangeStartMs": start_ns // 1_000_000 if start_ns else None,
-            "rangeEndMs": end_ns // 1_000_000 if end_ns else None,
             "minX": qpoints[0][0],
             "maxX": qpoints[-1][0],
             "points": [list(point) for point in qpoints],
-            "gaps": [[left / 1_000_000, right / 1_000_000] for left, right in gaps],
+            "gaps": [[left / 1_000_000 + offset_ms, right / 1_000_000 + offset_ms] for left, right in gaps],
             "minY": min(values),
             "maxY": max(values),
         }
@@ -1372,8 +1395,15 @@ class BackendController(QObject):
     def _export(
         self, filepath: str, device_id: str | None, start_time: float, end_time: float,
         file_format: str = "csv", *, include_end_second: bool = False,
+        bounds_ns: tuple[int, int] | None = None,
+        sensor_name: str = "",
     ) -> bool:
-        if self._stop_export.is_set() or self._export_job is not None or file_format not in {"csv", "xlsx"}:
+        writers = {
+            "csv": self.query_service.export_csv,
+            "xlsx": self.query_service.export_xlsx,
+            "zip": self.query_service.export_xlsx_archive,
+        }
+        if self._stop_export.is_set() or self._export_job is not None or file_format not in writers:
             return False
         local_path = self._normalise_path(filepath)
         if not local_path or not Path(local_path).name:
@@ -1387,14 +1417,28 @@ class BackendController(QObject):
         if include_end_second:
             start_ns = int(start_time) * 1_000_000_000
             end_ns = int(end_time) * 1_000_000_000 + 999_999_999
+        if bounds_ns is not None:
+            start_ns, end_ns = bounds_ns
+            if end_ns < start_ns:
+                return False
         query = HistoricalQuery(
             start_timestamp_ns=start_ns,
             end_timestamp_ns=end_ns,
             device_id=device_id,
         )
+        self.exportScope.emit(sensor_name or device_id or "", file_format.upper(), path.name)
         self.csvExportStarted.emit()
-        writer = self.query_service.export_xlsx if file_format == "xlsx" else self.query_service.export_csv
-        self._export_job = self._export_executor.submit(writer, path, query, self._stop_export)
+        writer = writers[file_format]
+        last_update = 0.0
+
+        def progress(stage: str, device: str, metric: str, count: int) -> None:
+            nonlocal last_update
+            now = time.monotonic()
+            if stage != "rows" or now - last_update >= 0.25:
+                last_update = now
+                self.exportProgress.emit(stage, device, metric, count)
+
+        self._export_job = self._export_executor.submit(writer, path, query, self._stop_export, progress)
         self._export_job.add_done_callback(self._publish_export_result)
         return True
 
@@ -1402,10 +1446,11 @@ class BackendController(QObject):
         if self._stop_export.is_set():
             return
         try:
-            job.result()
+            count = job.result()
         except Exception as exc:
             self.csvExportFinished.emit(str(exc) or type(exc).__name__)
         else:
+            self.exportRowCount.emit(count or 0)
             self.csvExportFinished.emit("")
 
     @Slot(str)

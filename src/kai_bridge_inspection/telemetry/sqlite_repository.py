@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from threading import Event
 from typing import Final
@@ -165,18 +166,35 @@ class SQLiteTelemetryRepository:
             points = self._downsample(points, max_points)
         return TelemetryPage(points=tuple(points), total_count=total, limit=limit, offset=offset)
 
+    def read_history_selection(
+        self, query: HistoricalQuery, cancel: Event | None = None,
+    ) -> list[tuple[int, float]]:
+        """Read stored values in order, with one extra row to detect a dense selection."""
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
+        where, parameters = self._query_filters(query)
+        table = "telemetry_points"
+        if query.device_id and query.metric_name:
+            table += " INDEXED BY idx_telemetry_device_metric_time"
+        conjunction = " AND " if where else " WHERE "
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT timestamp_ns, COALESCE(integer_value, numeric_value) "
+                f"FROM {table}{where}{conjunction}"
+                "(integer_value IS NOT NULL OR numeric_value IS NOT NULL) "
+                "ORDER BY timestamp_ns, id LIMIT ?",
+                (*parameters, query.max_points + 1),
+            ).fetchall()
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
+        return [(row[0], row[1]) for row in rows]
+
     def sample_history(
         self, query: HistoricalQuery, cancel: Event | None = None,
         progress: Callable[[int], None] | None = None,
         gaps: list[tuple[int, int]] | None = None,
         outage_threshold_seconds: float = 15.0,
-        *,
-        stream_scan: bool = False,
     ) -> list[tuple[int, float]]:
-        if stream_scan:
-            return self._sample_history_streaming(
-                query, cancel, progress, gaps, outage_threshold_seconds
-            )
         if cancel is not None and cancel.is_set():
             raise CancelledError
         # Seek queries supply their own timestamp bounds. Repeating those
@@ -208,14 +226,12 @@ class SQLiteTelemetryRepository:
             if query.max_points <= 1 or last is None or last[0] == first[0]:
                 return points
             bucket_count = query.max_points - 2
-            if bucket_count == 0:
-                return [*points, (last[0], last[1])]
             span = last[0] - first[0]
-            bucket_width = (span + bucket_count - 1) // bucket_count
+            bucket_width = (span + bucket_count - 1) // max(1, bucket_count)
             next_sql = sql + " AND timestamp_ns >= ? AND timestamp_ns < ? ORDER BY timestamp_ns, id LIMIT 1"
             origin = first[0] + 1
             start = origin
-            while start < last[0]:
+            while bucket_count > 0 and start < last[0]:
                 if cancel is not None and cancel.is_set():
                     raise CancelledError
                 row = connection.execute(next_sql, (*parameters, start, last[0])).fetchone()
@@ -227,127 +243,31 @@ class SQLiteTelemetryRepository:
                 if progress is not None:
                     progress(min(99, (start - origin) * 100 // span))
             points.append((last[0], last[1]))
-            if gaps is not None:
-                # Validate against stored timestamps so downsampling alone never creates a gap.
-                outage_ns = max(0, int(float(outage_threshold_seconds) * 1_000_000_000))
-                for (left, _), (right, _) in zip(points, points[1:]):
-                    if right - left < outage_ns:
-                        continue
-                    if cancel is not None and cancel.is_set():
-                        raise CancelledError
-                    before = connection.execute(
-                        sql + " AND timestamp_ns >= ? AND timestamp_ns < ? ORDER BY timestamp_ns DESC, id DESC LIMIT 1",
-                        (*parameters, left, right),
-                    ).fetchone()
-                    if before is not None and right - before[0] >= outage_ns:
-                        gaps.append((before[0], right))
-            return points
-
-
-    def _sample_history_streaming(
-        self, query: HistoricalQuery, cancel: Event | None,
-        progress: Callable[[int], None] | None,
-        gaps: list[tuple[int, int]] | None,
-        outage_threshold_seconds: float,
-    ) -> list[tuple[int, float]]:
-        """Downsample a dense series using one ordered, bounded-memory scan.
-
-        NemoSense motion channels can contain hundreds of thousands of rows in
-        a short time range. The default sampler performs one indexed lookup per
-        chart bucket; on large/slow databases those repeated seeks dominate the
-        request. This strategy streams the selected metric once and keeps the
-        first point in each time bucket. It is opt-in so BeanDevice and Custom
-        retain their existing query strategy and performance characteristics.
-        """
-        if cancel is not None and cancel.is_set():
-            raise CancelledError
-
-        filters = replace(query, start_timestamp_ns=0, end_timestamp_ns=0)
-        where, parameters = self._query_filters(filters)
-        conjunction = " AND " if where else " WHERE "
-        table = "telemetry_points"
-        if query.device_id and query.metric_name:
-            table += " INDEXED BY idx_telemetry_device_metric_time"
-        sql = (
-            "SELECT timestamp_ns, COALESCE(integer_value, numeric_value) "
-            f"FROM {table}" + where
-            + conjunction
-            + "(integer_value IS NOT NULL OR numeric_value IS NOT NULL)"
-        )
-        range_sql = sql + " AND timestamp_ns >= ? AND timestamp_ns <= ?"
-        range_parameters = (
-            *parameters,
-            query.start_timestamp_ns or -(2**63),
-            query.end_timestamp_ns or 2**63 - 1,
-        )
-
-        with self._connection() as connection:
-            connection.row_factory = None
-            connection.execute("BEGIN")
-            first = connection.execute(
-                range_sql + " ORDER BY timestamp_ns, id LIMIT 1", range_parameters
-            ).fetchone()
-            if first is None:
-                return []
-            last = connection.execute(
-                range_sql + " ORDER BY timestamp_ns DESC, id DESC LIMIT 1",
-                range_parameters,
-            ).fetchone()
-
-            points: list[tuple[int, float]] = [(int(first[0]), float(first[1]))]
-            if query.max_points <= 1 or last is None or last[0] == first[0]:
-                return points
-
-            bucket_count = max(0, query.max_points - 2)
-            if bucket_count == 0:
-                return [*points, (int(last[0]), float(last[1]))]
-
-            span = int(last[0]) - int(first[0])
-            if span <= 0:
-                return points
-            bucket_width = max(1, (span + bucket_count - 1) // bucket_count)
-            origin = int(first[0]) + 1
-            last_bucket = -1
-            outage_ns = max(0, int(float(outage_threshold_seconds) * 1_000_000_000))
-            previous_timestamp = int(first[0])
-            scan_sql = (
-                sql
-                + " AND timestamp_ns > ? AND timestamp_ns < ?"
-                + " ORDER BY timestamp_ns, id"
-            )
-            cursor = connection.execute(scan_sql, (*parameters, int(first[0]), int(last[0])))
-            while True:
-                if cancel is not None and cancel.is_set():
-                    raise CancelledError
-                rows = cursor.fetchmany(8_192)
-                if not rows:
-                    break
-                for timestamp_value, numeric_value in rows:
-                    timestamp_ns = int(timestamp_value)
-                    if gaps is not None and outage_ns > 0:
-                        if timestamp_ns - previous_timestamp >= outage_ns:
-                            gaps.append((previous_timestamp, timestamp_ns))
-                    previous_timestamp = timestamp_ns
-
-                    bucket = (timestamp_ns - origin) // bucket_width
-                    if bucket != last_bucket:
-                        points.append((timestamp_ns, float(numeric_value)))
-                        last_bucket = bucket
-
-                if progress is not None:
-                    progress(min(99, max(0, (previous_timestamp - origin) * 100 // span)))
-
-            # If the last timestamp was already represented by the final bucket,
-            # replace that point with the true final row rather than returning a
-            # duplicate X coordinate.
-            final_point = (int(last[0]), float(last[1]))
-            if points[-1][0] == final_point[0]:
-                points[-1] = final_point
-            else:
-                points.append(final_point)
+            outage_ns = int(outage_threshold_seconds * 1_000_000_000)
             if gaps is not None and outage_ns > 0:
-                if int(last[0]) - previous_timestamp >= outage_ns:
-                    gaps.append((previous_timestamp, int(last[0])))
+                # A gap can be hidden between widely spaced chart points. Jump to
+                # the latest stored reading strictly inside each threshold window.
+                previous_sql = sql + (
+                    " AND timestamp_ns > ? AND timestamp_ns < ?"
+                    " ORDER BY timestamp_ns DESC, id DESC LIMIT 1"
+                )
+                next_inclusive_sql = sql + (
+                    " AND timestamp_ns >= ? AND timestamp_ns <= ?"
+                    " ORDER BY timestamp_ns, id LIMIT 1"
+                )
+                for (left, _), (right, _) in pairwise(points):
+                    while right - left >= outage_ns:
+                        if cancel is not None and cancel.is_set():
+                            raise CancelledError
+                        threshold = left + outage_ns
+                        before = connection.execute(previous_sql, (*parameters, left, threshold)).fetchone()
+                        if before is not None:
+                            left = before[0]
+                            continue
+                        # The right chart point guarantees a matching row.
+                        after = connection.execute(next_inclusive_sql, (*parameters, threshold, right)).fetchone()
+                        gaps.append((left, after[0]))
+                        left = after[0]
             return points
 
     def iter_points(self, query: HistoricalQuery) -> Iterator[TelemetryPoint]:
@@ -388,9 +308,9 @@ class SQLiteTelemetryRepository:
         the timestamp index; forcing a metric sort there can create a large SQLite
         temporary B-tree and consume substantial CPU.
         """
-        where, parameters = self._query_filters(query)
-        order_by = "metric_name, timestamp_ns, id" if group_by_metric else "timestamp_ns, id"
-        sql = f"""
+        scoped = group_by_metric and bool(query.device_id)
+        order_by = "metric_name, timestamp_ns, id" if group_by_metric and not scoped else "timestamp_ns, id"
+        projection = """
             SELECT
                 timestamp_ns,
                 received_timestamp_ns,
@@ -416,47 +336,65 @@ class SQLiteTelemetryRepository:
                 sparkplug_device_id,
                 sparkplug_metric_alias,
                 sparkplug_sequence
-            FROM telemetry_points{where}
-            ORDER BY {order_by}
         """
         try:
             with self._connection() as connection:
                 # sqlite3.Row performs a name lookup for every selected field.
                 # Export is a hot path, so use positional tuples instead.
                 connection.row_factory = None
-                cursor = connection.execute(sql, parameters)
-                while rows := cursor.fetchmany(16_384):
-                    for row in rows:
-                        value = row[4]
-                        data_type = row[5]
-                        if data_type == "boolean" and value is not None:
-                            value = bool(value)
-                        elif data_type == "bytes" and value is not None:
-                            value = bytes(value)
-                        yield (
-                            row[0], row[1], row[2], row[3], value,
-                            row[6] or "", row[7] or "", row[8],
-                            row[9], bool(row[10]), row[11],
-                            row[12] or "", row[13] or "", row[14] or "",
-                            row[15] if row[15] is not None else "",
-                            row[16] if row[16] is not None else "",
-                        )
+                connection.execute("BEGIN")
+                device_id = query.device_id
+                queries: Iterable[HistoricalQuery] = (query,)
+                table = "telemetry_points"
+                if scoped and device_id is not None:
+                    table += " INDEXED BY idx_telemetry_device_metric_time"
+                    if not query.metric_name:
+                        queries = (replace(query, metric_name=metric)
+                                   for metric in self._device_metrics(connection, device_id))
+                for metric_query in queries:
+                    where, parameters = self._query_filters(metric_query)
+                    cursor = connection.execute(
+                        f"{projection} FROM {table}{where} ORDER BY {order_by}", parameters
+                    )
+                    while rows := cursor.fetchmany(16_384):
+                        for row in rows:
+                            value = row[4]
+                            data_type = row[5]
+                            if data_type == "boolean" and value is not None:
+                                value = bool(value)
+                            elif data_type == "bytes" and value is not None:
+                                value = bytes(value)
+                            yield (
+                                row[0], row[1], row[2], row[3], value,
+                                row[6] or "", row[7] or "", row[8],
+                                row[9], bool(row[10]), row[11],
+                                row[12] or "", row[13] or "", row[14] or "",
+                                row[15] if row[15] is not None else "",
+                                row[16] if row[16] is not None else "",
+                            )
         except sqlite3.Error as exc:
             raise TelemetryStorageError(f"telemetry export query failed: {exc}") from exc
 
     def latest_values(self, device_id: str, limit: int = 200) -> Sequence[TelemetryPoint]:
         bounded_limit = max(1, min(limit, 2_000))
         sql = """
-            SELECT p.* FROM telemetry_points p
-            JOIN (
-                SELECT metric_name, MAX(timestamp_ns) AS max_timestamp
-                FROM telemetry_points WHERE device_id = ? GROUP BY metric_name
-            ) latest ON latest.metric_name = p.metric_name AND latest.max_timestamp = p.timestamp_ns
-            WHERE p.device_id = ? ORDER BY p.metric_name LIMIT ?
+            SELECT * FROM telemetry_points INDEXED BY idx_telemetry_device_metric_time
+            WHERE device_id = ? AND metric_name = ? AND timestamp_ns = (
+                SELECT MAX(timestamp_ns) FROM telemetry_points
+                WHERE device_id = ? AND metric_name = ?
+            )
+            ORDER BY id LIMIT ?
         """
         with self._connection() as connection:
-            rows = connection.execute(sql, (device_id, device_id, bounded_limit)).fetchall()
-        return tuple(self._row_to_point(row) for row in rows)
+            connection.execute("BEGIN")
+            points = []
+            for metric in self._device_metrics(connection, device_id):
+                remaining = bounded_limit - len(points)
+                rows = connection.execute(sql, (device_id, metric, device_id, metric, remaining))
+                points.extend(self._row_to_point(row) for row in rows)
+                if len(points) >= bounded_limit:
+                    break
+        return tuple(points)
 
     def list_devices(self) -> Sequence[str]:
         with self._connection() as connection:
@@ -466,21 +404,24 @@ class SQLiteTelemetryRepository:
         return tuple(str(row[0]) for row in rows)
 
     def list_metrics(self, device_id: str) -> Sequence[str]:
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            return tuple(self._device_metrics(connection, device_id))
+
+    @staticmethod
+    def _device_metrics(connection: sqlite3.Connection, device_id: str) -> Iterator[str]:
         prefix = (
             "SELECT metric_name FROM telemetry_points "
             "INDEXED BY idx_telemetry_device_metric_time WHERE device_id = ?"
         )
-        metrics: list[str] = []
-        with self._connection() as connection:
-            connection.execute("BEGIN")
-            row = connection.execute(prefix + " ORDER BY metric_name LIMIT 1", (device_id,)).fetchone()
-            while row is not None:
-                metrics.append(str(row[0]))
-                row = connection.execute(
-                    prefix + " AND metric_name > ? ORDER BY metric_name LIMIT 1",
-                    (device_id, metrics[-1]),
-                ).fetchone()
-        return tuple(metrics)
+        row = connection.execute(prefix + " ORDER BY metric_name LIMIT 1", (device_id,)).fetchone()
+        while row is not None:
+            metric = str(row[0])
+            yield metric
+            row = connection.execute(
+                prefix + " AND metric_name > ? ORDER BY metric_name LIMIT 1",
+                (device_id, metric),
+            ).fetchone()
 
     def purge_before(self, timestamp_ns: int) -> int:
         if timestamp_ns <= 0:

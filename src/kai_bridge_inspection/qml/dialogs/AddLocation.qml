@@ -17,7 +17,9 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
-    Overlay.modal: Rectangle { color: "#B8000000" }
+    Overlay.modal: Rectangle {
+        color: "#B8000000"
+    }
 
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property real pinLat: -6.917464
@@ -25,35 +27,55 @@ Popup {
     property bool compact: width < 720
 
     function setPin(coordinate, recenter) {
-        pinLat = coordinate.latitude
-        pinLon = coordinate.longitude
+        pinLat = coordinate.latitude;
+        pinLon = coordinate.longitude;
         if (recenter)
-            pickMap.center = coordinate
+            pickMap.center = coordinate;
     }
 
     function resetForm() {
-        nameField.text = ""
-        descField.text = ""
-        searchField.text = ""
-        pinLat = -6.917464
-        pinLon = 107.619123
-        pickMap.center = QtPositioning.coordinate(pinLat, pinLon)
-        pickMap.zoomLevel = 14
+        nameField.text = "";
+        descField.text = "";
+        searchField.text = "";
+        pinLat = -6.917464;
+        pinLon = 107.619123;
+        pickMap.center = QtPositioning.coordinate(pinLat, pinLon);
+        pickMap.zoomLevel = 14;
     }
 
     onOpened: nameField.forceActiveFocus()
 
     enter: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 210; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.97
+                to: 1
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
         }
     }
 
     exit: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; to: 0; duration: 140 }
-            NumberAnimation { property: "scale"; to: 0.98; duration: 140 }
+            NumberAnimation {
+                property: "opacity"
+                to: 0
+                duration: 140
+            }
+            NumberAnimation {
+                property: "scale"
+                to: 0.98
+                duration: 140
+            }
         }
     }
 
@@ -74,7 +96,7 @@ Popup {
         plugin: osmPlugin
         onStatusChanged: {
             if (status === GeocodeModel.Ready && count > 0)
-                searchResultsPopup.open()
+                searchResultsPopup.open();
         }
     }
 
@@ -103,7 +125,12 @@ Popup {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                Text { text: I18n.t("addLocation.title", "Add location"); color: Theme.text; font.pixelSize: 23; font.bold: true }
+                Text {
+                    text: I18n.t("addLocation.title", "Add location")
+                    color: Theme.text
+                    font.pixelSize: 23
+                    font.bold: true
+                }
                 Text {
                     text: I18n.t("addLocation.subtitle", "Create a bridge inspection site and place it precisely on the map.")
                     color: Theme.subText
@@ -148,7 +175,12 @@ Popup {
                     anchors.margins: 16
                     spacing: 12
 
-                    Text { text: I18n.t("addLocation.details", "Location details"); color: Theme.text; font.pixelSize: 17; font.bold: true }
+                    Text {
+                        text: I18n.t("addLocation.details", "Location details")
+                        color: Theme.text
+                        font.pixelSize: 17
+                        font.bold: true
+                    }
                     Text {
                         text: I18n.t("addLocation.detailsHelp", "Use a clear operational name so the site is easy to find in the dashboard and sidebar.")
                         color: Theme.subText
@@ -157,14 +189,18 @@ Popup {
                         Layout.fillWidth: true
                     }
 
-                    FieldLabel { labelText: I18n.t("addLocation.locationName", "Location name") + " *" }
+                    FieldLabel {
+                        labelText: I18n.t("addLocation.locationName", "Location name") + " *"
+                    }
                     WinTextField {
                         id: nameField
                         Layout.fillWidth: true
                         placeholderText: I18n.t("addLocation.namePlaceholder", "e.g. Cikubang Bridge")
                     }
 
-                    FieldLabel { labelText: I18n.t("addLocation.description", "Description") }
+                    FieldLabel {
+                        labelText: I18n.t("addLocation.description", "Description")
+                    }
                     WinTextArea {
                         id: descField
                         Layout.fillWidth: true
@@ -183,7 +219,12 @@ Popup {
                             anchors.fill: parent
                             anchors.margins: 12
                             spacing: 5
-                            Text { text: I18n.t("addLocation.coordinates", "Selected coordinates"); color: Theme.subText; font.pixelSize: 11; font.bold: true }
+                            Text {
+                                text: I18n.t("addLocation.coordinates", "Selected coordinates")
+                                color: Theme.subText
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
                             Text {
                                 text: dialog.pinLat.toFixed(6) + ",  " + dialog.pinLon.toFixed(6)
                                 color: Theme.text
@@ -199,7 +240,9 @@ Popup {
                         }
                     }
 
-                    Item { Layout.fillHeight: true }
+                    Item {
+                        Layout.fillHeight: true
+                    }
                 }
             }
 
@@ -238,8 +281,8 @@ Popup {
                                     placeholderText: I18n.t("addLocation.searchPlaceholder", "Search city, bridge, or coordinates")
                                     onAccepted: {
                                         if (text.trim().length > 0) {
-                                            geocodeModel.query = text.trim()
-                                            geocodeModel.update()
+                                            geocodeModel.query = text.trim();
+                                            geocodeModel.update();
                                         }
                                     }
 
@@ -292,9 +335,9 @@ Popup {
                                                 color: highlighted ? Theme.accent : (hovered ? Theme.controlHover : "transparent")
                                             }
                                             onClicked: {
-                                                dialog.setPin(locationData.coordinate, true)
-                                                searchField.text = locationData.address.text || ""
-                                                searchResultsPopup.close()
+                                                dialog.setPin(locationData.coordinate, true);
+                                                searchField.text = locationData.address.text || "";
+                                                searchResultsPopup.close();
                                             }
                                         }
                                     }
@@ -302,19 +345,24 @@ Popup {
                             }
 
                             WinButton {
-                                iconName: Icons.search; text: I18n.t("common.find", "Find")
+                                iconName: Icons.search
+                                text: I18n.t("common.find", "Find")
                                 Layout.preferredWidth: 84
                                 onClicked: {
                                     if (searchField.text.trim().length > 0) {
-                                        geocodeModel.query = searchField.text.trim()
-                                        geocodeModel.update()
+                                        geocodeModel.query = searchField.text.trim();
+                                        geocodeModel.update();
                                     }
                                 }
                             }
                         }
                     }
 
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.divider
+                    }
 
                     Item {
                         Layout.fillWidth: true
@@ -366,10 +414,8 @@ Popup {
 
                             WheelHandler {
                                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                onWheel: function(event) {
-                                    pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel,
-                                                               Math.min(pickMap.maximumZoomLevel,
-                                                                        pickMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)))
+                                onWheel: function (event) {
+                                    pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel, Math.min(pickMap.maximumZoomLevel, pickMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)));
                                 }
                             }
 
@@ -381,36 +427,36 @@ Popup {
                                 property real lastY: 0
                                 onActiveChanged: {
                                     if (active) {
-                                        lastX = translation.x
-                                        lastY = translation.y
+                                        lastX = translation.x;
+                                        lastY = translation.y;
                                     }
                                 }
                                 onTranslationChanged: {
-                                    if (!active) return
-                                    const dx = translation.x - lastX
-                                    const dy = translation.y - lastY
-                                    pickMap.pan(Math.round(-dx), Math.round(-dy))
-                                    lastX = translation.x
-                                    lastY = translation.y
+                                    if (!active)
+                                        return;
+                                    const dx = translation.x - lastX;
+                                    const dy = translation.y - lastY;
+                                    pickMap.pan(Math.round(-dx), Math.round(-dy));
+                                    lastX = translation.x;
+                                    lastY = translation.y;
                                 }
                             }
 
                             PinchHandler {
                                 target: null
                                 property real startZoom: 0
-                                onActiveChanged: if (active) startZoom = pickMap.zoomLevel
+                                onActiveChanged: if (active)
+                                    startZoom = pickMap.zoomLevel
                                 onScaleChanged: {
                                     if (active)
-                                        pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel,
-                                                                    Math.min(pickMap.maximumZoomLevel,
-                                                                             startZoom + Math.log(scale) / Math.log(2)))
+                                        pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel, Math.min(pickMap.maximumZoomLevel, startZoom + Math.log(scale) / Math.log(2)));
                                 }
                             }
 
                             TapHandler {
                                 acceptedButtons: Qt.LeftButton
-                                onDoubleTapped: function(eventPoint) {
-                                    dialog.setPin(pickMap.toCoordinate(eventPoint.position), false)
+                                onDoubleTapped: function (eventPoint) {
+                                    dialog.setPin(pickMap.toCoordinate(eventPoint.position), false);
                                 }
                             }
                         }
@@ -420,8 +466,16 @@ Popup {
                             anchors.top: parent.top
                             anchors.margins: 12
                             spacing: 6
-                            MapButton { iconText: Icons.plus; tip: "Zoom in"; onClicked: pickMap.zoomLevel = Math.min(pickMap.maximumZoomLevel, pickMap.zoomLevel + 1) }
-                            MapButton { iconText: Icons.minus; tip: "Zoom out"; onClicked: pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel, pickMap.zoomLevel - 1) }
+                            MapButton {
+                                iconText: Icons.plus
+                                tip: "Zoom in"
+                                onClicked: pickMap.zoomLevel = Math.min(pickMap.maximumZoomLevel, pickMap.zoomLevel + 1)
+                            }
+                            MapButton {
+                                iconText: Icons.minus
+                                tip: "Zoom out"
+                                onClicked: pickMap.zoomLevel = Math.max(pickMap.minimumZoomLevel, pickMap.zoomLevel - 1)
+                            }
                             MapButton {
                                 iconText: Icons.pinPoint
                                 tip: "Center on pin"
@@ -455,18 +509,28 @@ Popup {
             Layout.fillWidth: true
             spacing: 10
 
-            Text { text: "* " + I18n.t("common.required", "Required field"); color: Theme.mutedText; font.pixelSize: 11; Layout.fillWidth: true }
-            WinButton { text: I18n.t("common.cancel", "Cancel"); Layout.preferredWidth: 96; onClicked: dialog.close() }
+            Text {
+                text: "* " + I18n.t("common.required", "Required field")
+                color: Theme.mutedText
+                font.pixelSize: 11
+                Layout.fillWidth: true
+            }
             WinButton {
-                iconName: Icons.save; text: I18n.t("addLocation.create", "Add location")
+                text: I18n.t("common.cancel", "Cancel")
+                Layout.preferredWidth: 96
+                onClicked: dialog.close()
+            }
+            WinButton {
+                iconName: Icons.save
+                text: I18n.t("addLocation.create", "Add location")
                 isAccent: true
                 Layout.preferredWidth: 142
                 enabled: nameField.text.trim().length > 0
                 onClicked: {
                     if (dialog.appBackend)
-                        dialog.appBackend.saveNewLocation(nameField.text.trim(), descField.text.trim(), dialog.pinLat, dialog.pinLon)
-                    dialog.close()
-                    dialog.resetForm()
+                        dialog.appBackend.saveNewLocation(nameField.text.trim(), descField.text.trim(), dialog.pinLat, dialog.pinLon);
+                    dialog.close();
+                    dialog.resetForm();
                 }
             }
         }

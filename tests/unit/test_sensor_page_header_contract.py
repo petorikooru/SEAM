@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_QML = PROJECT_ROOT / "src" / "kai_bridge_inspection" / "qml"
 BUILD_QML = PROJECT_ROOT / "build" / "lib" / "kai_bridge_inspection" / "qml"
@@ -29,7 +28,6 @@ def test_sensor_header_exposes_identity_description_and_actions() -> None:
         "sensorEditButton",
         "sensorSettingsButton",
         "sensorHistoryButton",
-        "sensorExportButton",
     }
 
     for object_name in required_objects:
@@ -37,6 +35,10 @@ def test_sensor_header_exposes_identity_description_and_actions() -> None:
 
     assert "card.sensorData.name || card.sensorName" in header
     assert "card.sensorData.description" in header
+    assert 'objectName: "sensorExportButton"' not in header
+    history = (SOURCE_QML / "dialogs" / "HistoryChartDialog.qml").read_text(encoding="utf-8")
+    assert 'objectName: "sensorExportButton"' in history
+    assert "backend.exportHistoryRange(" in history
 
 
 def test_sensor_identity_and_map_share_responsive_overview_grid() -> None:

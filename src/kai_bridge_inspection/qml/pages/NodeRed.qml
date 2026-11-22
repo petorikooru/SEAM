@@ -17,6 +17,26 @@ Page {
     property string lastError: ""
     property string connectedEndpoint: ""
     property bool checking: false
+    property bool connecting: false
+
+    Connections {
+        target: typeof daemonController !== "undefined" ? daemonController : null
+        function onNodeRedReady(endpoint, error) {
+            if (!page.connecting)
+                return;
+            page.connecting = false;
+            if (error) {
+                page.loadState = I18n.t("app.unavailable", "Unavailable");
+                page.lastError = error;
+                return;
+            }
+            if (webView.url.toString() === endpoint.toString())
+                webView.reload();
+            else
+                webView.url = endpoint;
+            configPanel.visible = false;
+        }
+    }
 
     Timer {
         interval: 5000
@@ -24,65 +44,60 @@ Page {
         running: page.connectedEndpoint !== ""
         onTriggered: {
             if (page.loading || page.checking)
-                return
-            const endpoint = page.connectedEndpoint
-            const probe = new XMLHttpRequest()
-            page.checking = true
-            probe.onreadystatechange = function() {
+                return;
+            const endpoint = page.connectedEndpoint;
+            const probe = new XMLHttpRequest();
+            page.checking = true;
+            probe.onreadystatechange = function () {
                 if (probe.readyState !== XMLHttpRequest.DONE)
-                    return
-                page.checking = false
+                    return;
+                page.checking = false;
                 if (page.connectedEndpoint !== endpoint || page.loading)
-                    return
+                    return;
                 if (probe.status === 0 || probe.status >= 500) {
-                    page.connectedEndpoint = ""
-                    page.loadState = I18n.t("app.unavailable", "Unavailable")
-                    page.lastError = I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.")
-                    configPanel.visible = true
+                    page.connectedEndpoint = "";
+                    page.loadState = I18n.t("app.unavailable", "Unavailable");
+                    page.lastError = I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.");
+                    configPanel.visible = true;
                 }
-            }
-            probe.open("HEAD", endpoint)
-            probe.send()
+            };
+            probe.open("HEAD", endpoint);
+            probe.send();
         }
     }
 
-    background: Rectangle { color: Theme.surface }
-
-    function normalizedAddress(value) {
-        return value.trim().replace(/\/$/, "")
+    background: Rectangle {
+        color: Theme.surface
     }
 
-    function editorUrl(address, port) {
-        const root = /^https?:\/\//.test(address) ? address : "http://" + address
-        return root + ":" + port
+    function normalizedAddress(value) {
+        return value.trim().replace(/\/$/, "");
     }
 
     function connectToNodeRed() {
-        const address = normalizedAddress(addressInput.text)
-        const port = portInput.text.trim()
-        lastError = ""
+        if (connecting)
+            return;
+        const address = normalizedAddress(addressInput.text);
+        const port = portInput.text.trim();
+        lastError = "";
 
-        const numericPort = Number(port)
+        const numericPort = Number(port);
         if (address.length === 0 || !Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) {
-            lastError = I18n.t("nodeRed.invalid", "Enter a valid host and port from 1 to 65535.")
-            return
+            lastError = I18n.t("nodeRed.invalid", "Enter a valid host and port from 1 to 65535.");
+            return;
         }
         if (appBackend)
-            appBackend.saveNodeRedConfig(address, port)
+            appBackend.saveNodeRedConfig(address, port);
 
-        loadState = I18n.t("common.connecting", "Connecting")
-        const endpoint = editorUrl(address, port)
-        connectedEndpoint = ""
-        if (webView.url.toString().replace(/\/$/, "") === endpoint)
-            webView.reload()
-        else
-            webView.url = endpoint
-        configPanel.visible = false
+        loadState = I18n.t("common.connecting", "Connecting");
+        connectedEndpoint = "";
+        connecting = true;
+        daemonController.connectNodeRed(address, port);
     }
 
     Component.onCompleted: {
-        addressInput.text = appBackend ? (appBackend.nodeRedAddress || "127.0.0.1") : "127.0.0.1"
-        portInput.text = appBackend ? (appBackend.nodeRedPort || "1880") : "1880"
+        addressInput.text = appBackend ? (appBackend.nodeRedAddress || "127.0.0.1") : "127.0.0.1";
+        portInput.text = appBackend ? (appBackend.nodeRedPort || "1880") : "1880";
     }
 
     component ToolbarButton: WinButton {
@@ -108,9 +123,7 @@ Page {
             StatusPill {
                 text: page.loading ? I18n.t("common.loading", "Loading") : page.loadState
                 iconText: page.loading ? Icons.sync : Icons.nodeRed
-                accentColor: page.lastError.length > 0 ? Theme.danger :
-                             page.loading ? Theme.warning :
-                             webView.url.toString() !== "" ? Theme.success : Theme.mutedText
+                accentColor: page.lastError.length > 0 ? Theme.danger : page.loading ? Theme.warning : webView.url.toString() !== "" ? Theme.success : Theme.mutedText
             }
         }
 
@@ -161,12 +174,14 @@ Page {
                 }
 
                 ToolbarButton {
-                    iconName: Icons.refresh; text: I18n.t("nodeRed.reload", "Reload")
+                    iconName: Icons.refresh
+                    text: I18n.t("nodeRed.reload", "Reload")
                     enabled: webView.url.toString() !== ""
                     onClicked: webView.reload()
                 }
                 ToolbarButton {
-                    iconName: Icons.settings; text: I18n.t("nodeRed.connection", "Connection")
+                    iconName: Icons.settings
+                    text: I18n.t("nodeRed.connection", "Connection")
                     isAccent: configPanel.visible
                     onClicked: configPanel.visible = !configPanel.visible
                 }
@@ -186,17 +201,17 @@ Page {
                 anchors.fill: parent
                 visible: url.toString() !== ""
 
-                onLoadingChanged: function(loadRequest) {
-                    page.loading = loadRequest.status === WebEngineView.LoadStartedStatus
+                onLoadingChanged: function (loadRequest) {
+                    page.loading = loadRequest.status === WebEngineView.LoadStartedStatus;
                     if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                        page.loadState = I18n.t("common.connected", "Connected")
-                        page.lastError = ""
-                        page.connectedEndpoint = page.editorUrl(page.appBackend ? page.appBackend.nodeRedAddress : page.normalizedAddress(addressInput.text), page.appBackend ? page.appBackend.nodeRedPort : portInput.text)
+                        page.loadState = I18n.t("common.connected", "Connected");
+                        page.lastError = "";
+                        page.connectedEndpoint = webView.url.toString();
                     } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                        page.loadState = I18n.t("app.unavailable", "Unavailable")
-                        page.lastError = loadRequest.errorString || I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.")
-                        page.connectedEndpoint = ""
-                        configPanel.visible = true
+                        page.loadState = I18n.t("app.unavailable", "Unavailable");
+                        page.lastError = loadRequest.errorString || I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.");
+                        page.connectedEndpoint = "";
+                        configPanel.visible = true;
                     }
                 }
             }
@@ -219,7 +234,8 @@ Page {
                     Layout.alignment: Qt.AlignHCenter
                 }
                 WinButton {
-                    iconName: Icons.plug; text: I18n.t("nodeRed.configure", "Configure connection")
+                    iconName: Icons.plug
+                    text: I18n.t("nodeRed.configure", "Configure connection")
                     isAccent: true
                     Layout.alignment: Qt.AlignHCenter
                     onClicked: configPanel.visible = true
@@ -236,7 +252,11 @@ Page {
                 color: Theme.dialog
                 border.color: Theme.borderLight
 
-                Behavior on width { NumberAnimation { duration: 160 } }
+                Behavior on width {
+                    NumberAnimation {
+                        duration: 160
+                    }
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -274,7 +294,12 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
-                        Text { text: I18n.t("nodeRed.host", "Host or IP address"); color: Theme.subText; font.pixelSize: 12; font.bold: true }
+                        Text {
+                            text: I18n.t("nodeRed.host", "Host or IP address")
+                            color: Theme.subText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
                         WinTextField {
                             id: addressInput
                             Layout.fillWidth: true
@@ -286,13 +311,21 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
-                        Text { text: I18n.t("nodeRed.port", "HTTP port"); color: Theme.subText; font.pixelSize: 12; font.bold: true }
+                        Text {
+                            text: I18n.t("nodeRed.port", "HTTP port")
+                            color: Theme.subText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
                         WinTextField {
                             id: portInput
                             Layout.fillWidth: true
                             placeholderText: "1880"
                             inputMethodHints: Qt.ImhDigitsOnly
-                            validator: IntValidator { bottom: 1; top: 65535 }
+                            validator: IntValidator {
+                                bottom: 1
+                                top: 65535
+                            }
                             onAccepted: page.connectToNodeRed()
                         }
                     }
@@ -306,13 +339,16 @@ Page {
                         Layout.fillWidth: true
                     }
 
-                    Item { Layout.fillHeight: true }
+                    Item {
+                        Layout.fillHeight: true
+                    }
 
                     WinButton {
-                        iconName: Icons.plug; text: I18n.t("nodeRed.connectButton", "Connect to Node-RED")
+                        iconName: Icons.plug
+                        text: I18n.t("nodeRed.connectButton", "Connect to Node-RED")
                         isAccent: true
                         Layout.fillWidth: true
-                        enabled: addressInput.text.trim().length > 0 && portInput.acceptableInput
+                        enabled: !page.connecting && addressInput.text.trim().length > 0 && portInput.acceptableInput
                         onClicked: page.connectToNodeRed()
                     }
                 }

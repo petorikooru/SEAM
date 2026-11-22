@@ -19,17 +19,19 @@ Page {
     property int cardColumns: width >= 1180 ? 3 : (width >= 760 ? 2 : 1)
     property int metricColumns: width >= 1050 ? 4 : (width >= 650 ? 2 : 1)
 
-    background: Rectangle { color: Theme.surface }
+    background: Rectangle {
+        color: Theme.surface
+    }
 
     function loadLocations() {
-        const names = appBackend ? appBackend.getLocationNames() : []
-        const index = appBackend ? appBackend.getSidebarSearchIndex() : ({})
-        let nextLocations = []
-        let sensorTotal = 0
+        const names = appBackend ? appBackend.getLocationNames() : [];
+        const index = appBackend ? appBackend.getSidebarSearchIndex() : ({});
+        let nextLocations = [];
+        let sensorTotal = 0;
         for (let i = 0; i < names.length; ++i) {
-            const raw = appBackend ? appBackend.getLocationData(names[i]) : ({})
-            const sensors = raw.sensors || []
-            sensorTotal += sensors.length
+            const raw = appBackend ? appBackend.getLocationData(names[i]) : ({});
+            const sensors = raw.sensors || [];
+            sensorTotal += sensors.length;
             nextLocations.push({
                 "key": names[i],
                 "name": raw.name || names[i],
@@ -38,44 +40,46 @@ Page {
                 "lon": Number(raw.lon || 0),
                 "sensors": sensors,
                 "searchText": index[names[i]] || names[i].toLowerCase()
-            })
+            });
         }
-        locations = nextLocations
-        totalSensors = sensorTotal
-        searchTimer.stop()
-        filterLocations()
+        locations = nextLocations;
+        totalSensors = sensorTotal;
+        searchTimer.stop();
+        filterLocations();
     }
 
     function filterLocations() {
-        const term = searchField.text.toLowerCase().trim()
+        const term = searchField.text.toLowerCase().trim();
         if (term.length === 0) {
-            filteredLocations = locations
-            return
+            filteredLocations = locations;
+            return;
         }
-        filteredLocations = locations.filter(location => location.searchText.includes(term))
+        filteredLocations = locations.filter(location => location.searchText.includes(term));
     }
 
     function openLocation(locationKey) {
         if (typeof root !== "undefined" && root.navigateTo)
-            root.navigateTo("loc_" + locationKey, "pages/Location.qml", {"locationName": locationKey})
+            root.navigateTo("loc_" + locationKey, "pages/Location.qml", {
+                "locationName": locationKey
+            });
     }
 
     function addLocation() {
         if (typeof root !== "undefined" && root.openAddLocation)
-            root.openAddLocation()
+            root.openAddLocation();
     }
 
     function addSensor(locationKey) {
         if (typeof root !== "undefined" && root.openAddSensor)
-            root.openAddSensor(locationKey)
+            root.openAddSensor(locationKey);
     }
 
     function deleteLocation(locationKey) {
         if (appBackend) {
-            appBackend.deleteLocation(locationKey)
-            loadLocations()
+            appBackend.deleteLocation(locationKey);
+            loadLocations();
             if (typeof root !== "undefined" && root.refreshSidebar)
-                root.refreshSidebar()
+                root.refreshSidebar();
         }
     }
 
@@ -89,8 +93,12 @@ Page {
 
     Connections {
         target: page.appBackend
-        function onLocationAdded() { page.loadLocations() }
-        function onSensorAdded() { page.loadLocations() }
+        function onLocationAdded() {
+            page.loadLocations();
+        }
+        function onSensorAdded() {
+            page.loadLocations();
+        }
     }
 
     Plugin {
@@ -110,10 +118,7 @@ Page {
 
         background: Rectangle {
             radius: 9
-            color: !control.enabled ? Theme.controlDisabled :
-                   control.accent ? (control.down ? Theme.accentPressed : (control.hovered ? Theme.accentHover : Theme.accent)) :
-                   control.danger ? (control.hovered ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : "transparent") :
-                   control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : Theme.controlBg)
+            color: !control.enabled ? Theme.controlDisabled : control.accent ? (control.down ? Theme.accentPressed : (control.hovered ? Theme.accentHover : Theme.accent)) : control.danger ? (control.hovered ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : "transparent") : control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : Theme.controlBg)
             border.color: control.accent ? "transparent" : (control.danger ? Theme.danger : Theme.border)
             border.width: control.accent ? 0 : 1
         }
@@ -129,17 +134,13 @@ Page {
                     visible: control.iconText.length > 0
                     icon: control.iconText
                     size: Theme.iconSizeSmall
-                    color: !control.enabled ? Theme.disabledText :
-                           control.accent ? Theme.accentText :
-                           control.danger ? Theme.danger : Theme.text
+                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? Theme.danger : Theme.text
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
                     visible: control.text.length > 0
                     text: control.text
-                    color: !control.enabled ? Theme.disabledText :
-                           control.accent ? Theme.accentText :
-                           control.danger ? Theme.danger : Theme.text
+                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? Theme.danger : Theme.text
                     font.family: Theme.fontFamily
                     font.pixelSize: 12
                     font.bold: control.accent
@@ -161,7 +162,11 @@ Page {
         border.color: cardHover.containsMouse ? Theme.accent : Theme.border
         border.width: cardHover.containsMouse ? 2 : 1
 
-        Behavior on border.color { ColorAnimation { duration: 140 } }
+        Behavior on border.color {
+            ColorAnimation {
+                duration: 140
+            }
+        }
 
         MouseArea {
             id: cardHover
@@ -220,7 +225,11 @@ Page {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Theme.border
+            }
 
             Text {
                 text: card.location.description
@@ -251,7 +260,9 @@ Page {
                 }
             }
 
-            Item { Layout.fillHeight: true }
+            Item {
+                Layout.fillHeight: true
+            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -270,7 +281,9 @@ Page {
                     Layout.preferredWidth: 112
                     onClicked: page.addSensor(card.location.key)
                 }
-                Item { Layout.fillWidth: true }
+                Item {
+                    Layout.fillWidth: true
+                }
                 ActionButton {
                     text: ""
                     iconText: Icons.trash
@@ -410,7 +423,10 @@ Page {
                         }
                     }
 
-                    Item { visible: page.width >= 650; Layout.fillWidth: true }
+                    Item {
+                        visible: page.width >= 650
+                        Layout.fillWidth: true
+                    }
 
                     TextField {
                         id: searchField
@@ -511,9 +527,7 @@ Page {
                     zoomLevel: 5
                     minimumZoomLevel: 2
                     maximumZoomLevel: 20
-                    center: page.filteredLocations.length > 0
-                            ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon)
-                            : QtPositioning.coordinate(-2.5, 118.0)
+                    center: page.filteredLocations.length > 0 ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon) : QtPositioning.coordinate(-2.5, 118.0)
 
                     MapItemView {
                         model: page.filteredLocations
@@ -537,7 +551,11 @@ Page {
                                     border.color: "white"
                                     border.width: 3
                                     scale: markerMouse.pressed ? 0.92 : (markerMouse.containsMouse ? 1.08 : 1.0)
-                                    Behavior on scale { NumberAnimation { duration: 110 } }
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     LucideIcon {
                                         anchors.centerIn: parent
                                         icon: Icons.location
@@ -573,10 +591,8 @@ Page {
 
                     WheelHandler {
                         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                        onWheel: function(event) {
-                            locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel,
-                                                             Math.min(locationMap.maximumZoomLevel,
-                                                                      locationMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)))
+                        onWheel: function (event) {
+                            locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)));
                         }
                     }
 
@@ -588,37 +604,37 @@ Page {
                         property real lastY: 0
                         onActiveChanged: {
                             if (active) {
-                                lastX = translation.x
-                                lastY = translation.y
+                                lastX = translation.x;
+                                lastY = translation.y;
                             }
                         }
                         onTranslationChanged: {
-                            if (!active) return
-                            const dx = translation.x - lastX
-                            const dy = translation.y - lastY
-                            locationMap.pan(Math.round(-dx), Math.round(-dy))
-                            lastX = translation.x
-                            lastY = translation.y
+                            if (!active)
+                                return;
+                            const dx = translation.x - lastX;
+                            const dy = translation.y - lastY;
+                            locationMap.pan(Math.round(-dx), Math.round(-dy));
+                            lastX = translation.x;
+                            lastY = translation.y;
                         }
                     }
 
                     PinchHandler {
                         target: null
                         property real startZoom: 0
-                        onActiveChanged: if (active) startZoom = locationMap.zoomLevel
+                        onActiveChanged: if (active)
+                            startZoom = locationMap.zoomLevel
                         onScaleChanged: {
                             if (active)
-                                locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel,
-                                                                 Math.min(locationMap.maximumZoomLevel,
-                                                                          startZoom + Math.log(scale) / Math.log(2)))
+                                locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, startZoom + Math.log(scale) / Math.log(2)));
                         }
                     }
 
                     TapHandler {
                         acceptedButtons: Qt.LeftButton
-                        onDoubleTapped: function(eventPoint) {
-                            locationMap.center = locationMap.toCoordinate(eventPoint.position)
-                            locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1)
+                        onDoubleTapped: function (eventPoint) {
+                            locationMap.center = locationMap.toCoordinate(eventPoint.position);
+                            locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1);
                         }
                     }
                 }
@@ -660,9 +676,21 @@ Page {
 
                     Repeater {
                         model: [
-                            {"icon": Icons.plus, "tip": "Zoom in", "action": "in"},
-                            {"icon": Icons.minus, "tip": "Zoom out", "action": "out"},
-                            {"icon": Icons.pinPoint, "tip": "Reset map", "action": "reset"}
+                            {
+                                "icon": Icons.plus,
+                                "tip": "Zoom in",
+                                "action": "in"
+                            },
+                            {
+                                "icon": Icons.minus,
+                                "tip": "Zoom out",
+                                "action": "out"
+                            },
+                            {
+                                "icon": Icons.pinPoint,
+                                "tip": "Reset map",
+                                "action": "reset"
+                            }
                         ]
                         delegate: Button {
                             required property var modelData
@@ -685,14 +713,12 @@ Page {
                             ToolTip.delay: 300
                             onClicked: {
                                 if (modelData.action === "in")
-                                    locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1)
+                                    locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1);
                                 else if (modelData.action === "out")
-                                    locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, locationMap.zoomLevel - 1)
+                                    locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, locationMap.zoomLevel - 1);
                                 else {
-                                    locationMap.zoomLevel = 5
-                                    locationMap.center = page.filteredLocations.length > 0
-                                            ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon)
-                                            : QtPositioning.coordinate(-2.5, 118.0)
+                                    locationMap.zoomLevel = 5;
+                                    locationMap.center = page.filteredLocations.length > 0 ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon) : QtPositioning.coordinate(-2.5, 118.0);
                                 }
                             }
                         }
@@ -718,7 +744,9 @@ Page {
                 }
             }
 
-            Item { Layout.preferredHeight: 4 }
+            Item {
+                Layout.preferredHeight: 4
+            }
         }
     }
 }

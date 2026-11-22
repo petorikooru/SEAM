@@ -4,6 +4,7 @@ import csv
 from dataclasses import replace
 from pathlib import Path
 
+from kai_bridge_inspection.controllers.daemon_controller import _live_batch
 from kai_bridge_inspection.domain.models import HistoricalQuery, TelemetryPoint
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
 from kai_bridge_inspection.telemetry.retention import history_outage_threshold_seconds
@@ -148,7 +149,7 @@ def test_other_sensor_profiles_keep_the_existing_history_threshold() -> None:
 
 
 
-def test_nemosense_streaming_sampler_handles_dense_250hz_series(tmp_path: Path) -> None:
+def test_nemosense_indexed_sampler_handles_dense_250hz_series(tmp_path: Path) -> None:
     repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
     base_ns = 1_795_000_000_000_000_000
     interval_ns = 4_000_000
@@ -165,14 +166,14 @@ def test_nemosense_streaming_sampler_handles_dense_250hz_series(tmp_path: Path) 
         max_points=2_000,
     )
     gaps: list[tuple[int, int]] = []
-    samples = repository.sample_history(query, gaps=gaps, stream_scan=True)
+    samples = repository.sample_history(query, gaps=gaps)
     assert samples[0] == (base_ns, 0.0)
     assert samples[-1][0] == base_ns + (len(dense_points) - 1) * interval_ns
     assert len(samples) <= query.max_points
     assert gaps == []
 
 
-def test_nemosense_streaming_sampler_detects_real_gaps(tmp_path: Path) -> None:
+def test_nemosense_indexed_sampler_detects_real_gaps(tmp_path: Path) -> None:
     repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
     second = 1_000_000_000
     repository.write_batch([
@@ -186,6 +187,39 @@ def test_nemosense_streaming_sampler_detects_real_gaps(tmp_path: Path) -> None:
         HistoricalQuery(device_id="sensor-01", metric_name="ACC/X", max_points=3),
         gaps=gaps,
         outage_threshold_seconds=15.0,
-        stream_scan=True,
     )
     assert gaps == [(second, 30 * second)]
+
+def test_live_batch_preserves_all_motion_channels_in_axis_ordered_burst() -> None:
+    metrics = ("ACC/X", "ACC/Y", "ACC/Z", "ACC/PITCH", "ACC/ROLL")
+    points = [point(index, metric, float(index)) for metric in metrics for index in range(1_100)]
+    selected = _live_batch(points)
+    assert len(selected) == 1_000
+    assert [entry.metric_name for entry in selected[::200]] == list(metrics)
+    assert all(entry.timestamp_ns == 1_099 for entry in selected[199::200])
+
+
+def test_history_selection_keeps_duplicate_and_submillisecond_measurements(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    start = 1_795_000_000_000_000_000
+    repository.write_batch([
+        point(start - 1, "ACC/X", -1),
+        point(start, "ACC/X", 2),
+        point(start, "ACC/X", 3),
+        point(start + 999_999, "ACC/X", 4),
+        point(start + 1_000_000, "ACC/X", 5),
+    ])
+    query = HistoricalQuery(device_id="sensor-01", metric_name="ACC/X",
+                            start_timestamp_ns=start, end_timestamp_ns=start + 999_999,
+                            max_points=2)
+    assert repository.read_history_selection(query) == [(start, 2), (start, 3), (start + 999_999, 4)]
+
+def test_indexed_history_finds_outages_hidden_inside_one_chart_bucket(tmp_path: Path) -> None:
+    repository = SQLiteTelemetryRepository(tmp_path / "telemetry.db")
+    second = 1_000_000_000
+    timestamps = (1, 2, 20, 21, 40, 41, 42)
+    repository.write_batch([point(t * second, "ACC/X", 1.0) for t in timestamps])
+    gaps: list[tuple[int, int]] = []
+    query = HistoricalQuery(device_id="sensor-01", metric_name="ACC/X", max_points=2)
+    assert repository.sample_history(query, gaps=gaps) == [(second, 1.0), (42 * second, 1.0)]
+    assert gaps == [(2 * second, 20 * second), (21 * second, 40 * second)]

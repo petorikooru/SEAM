@@ -20,11 +20,11 @@ Rectangle {
     property int staleSeconds: 0
     property bool hasLiveSamples: true
     readonly property bool livePlotAvailable: hasLiveSamples && staleSeconds < 15
-    signal historyRequested()
+    signal historyRequested
 
-    signal freezeToggled()
-    signal panModeToggled()
-    signal resetRequested()
+    signal freezeToggled
+    signal panModeToggled
+    signal resetRequested
     signal seriesToggled(int index, bool checked)
 
     readonly property int responsiveMinimumHeight: width < 360 ? 610 : (width < 540 ? 560 : 520)
@@ -155,7 +155,8 @@ Rectangle {
             WinButton {
                 width: 104
                 height: 34
-                iconName: Icons.refresh; text: I18n.t("common.reset", "Reset")
+                iconName: Icons.refresh
+                text: I18n.t("common.reset", "Reset")
                 enabled: panel.frozen
                 onClicked: panel.resetRequested()
             }
@@ -213,12 +214,10 @@ Rectangle {
                         Layout.alignment: Qt.AlignVCenter
                         wrapMode: Text.WordWrap
                         font.bold: true
-                        color: panel.staleSeconds >= 60 ? Theme.danger
-                             : panel.staleSeconds >= 15 ? Theme.warning : Theme.subText
-                        text: panel.staleSeconds >= 15
-                            ? I18n.format("sensor.motionStale", {"seconds": panel.staleSeconds},
-                                          "No live samples for {seconds} s")
-                            : I18n.t("sensor.waitingForMotion", "Waiting for live samples")
+                        color: panel.staleSeconds >= 60 ? Theme.danger : panel.staleSeconds >= 15 ? Theme.warning : Theme.subText
+                        text: panel.staleSeconds >= 15 ? I18n.format("sensor.motionStale", {
+                            "seconds": panel.staleSeconds
+                        }, "No live samples for {seconds} s") : I18n.t("sensor.waitingForMotion", "Waiting for live samples")
                     }
 
                     WinButton {

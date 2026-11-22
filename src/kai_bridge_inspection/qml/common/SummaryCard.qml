@@ -38,9 +38,29 @@ Rectangle {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 1
-            Text { text: card.labelText; color: Theme.subText; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { text: card.valueText; color: Theme.text; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { visible: card.captionText.length > 0; text: card.captionText; color: Theme.mutedText; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+            Text {
+                text: card.labelText
+                color: Theme.subText
+                font.pixelSize: 11
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            Text {
+                text: card.valueText
+                color: Theme.text
+                font.pixelSize: 16
+                font.bold: true
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            Text {
+                visible: card.captionText.length > 0
+                text: card.captionText
+                color: Theme.mutedText
+                font.pixelSize: 10
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
         }
     }
 }

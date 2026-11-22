@@ -34,63 +34,62 @@ Page {
 
     onIsFrozenChanged: {
         if (page.appBackend)
-            page.appBackend.setLiveChartsPaused(isFrozen)
-        accelChart.frozen = isFrozen
-        inclinoChart.frozen = isFrozen
+            page.appBackend.setLiveChartsPaused(isFrozen);
+        accelChart.frozen = isFrozen;
+        inclinoChart.frozen = isFrozen;
         if (!isFrozen) {
-            accelChart.resetView()
-            inclinoChart.resetView()
+            accelChart.resetView();
+            inclinoChart.resetView();
         } else {
-            accelChart.adjustFrozenRange()
-            inclinoChart.adjustFrozenRange()
+            accelChart.adjustFrozenRange();
+            inclinoChart.adjustFrozenRange();
         }
     }
 
-    background: Rectangle { color: Theme.surface }
+    background: Rectangle {
+        color: Theme.surface
+    }
 
     function loadData() {
-        if (!appBackend) return
-        locData = appBackend.getLocationData(locationName) || ({})
-        sensorList = locData.sensors || []
-        tempLat = Number(locData.lat || 0)
-        tempLon = Number(locData.lon || 0)
-        editNameField.text = locData.name || locationName
-        editDescField.text = locData.description || ""
-        locationMap.center = QtPositioning.coordinate(tempLat, tempLon)
+        if (!appBackend)
+            return;
+        locData = appBackend.getLocationData(locationName) || ({});
+        sensorList = locData.sensors || [];
+        tempLat = Number(locData.lat || 0);
+        tempLon = Number(locData.lon || 0);
+        editNameField.text = locData.name || locationName;
+        editDescField.text = locData.description || "";
+        locationMap.center = QtPositioning.coordinate(tempLat, tempLon);
 
         if (sensorList.length === 0) {
-            selectSensor(-1)
+            selectSensor(-1);
         } else {
-            let nextIndex = sensorList.indexOf(selectedSensorName)
+            let nextIndex = sensorList.indexOf(selectedSensorName);
             if (nextIndex < 0 || nextIndex >= sensorList.length)
-                nextIndex = 0
-            selectSensor(nextIndex)
+                nextIndex = 0;
+            selectSensor(nextIndex);
         }
     }
 
     function selectSensor(index) {
         if (appBackend && selectedSensorName.length > 0)
-            appBackend.registerLiveCharts(selectedSensorName, null, null, null, null, null)
+            appBackend.registerLiveCharts(selectedSensorName, null, null, null, null, null);
 
         // A frozen state belongs to the previously selected chart only.
         // Reset it before binding another sensor so the global backend render
         // timer cannot remain paused.
-        isFrozen = false
-        selectedSensorIndex = index
-        selectedSensorName = index >= 0 && index < sensorList.length ? sensorList[index] : ""
-        selectedSensorData = selectedSensorName.length > 0 && appBackend ? (appBackend.getSensorData(selectedSensorName, false) || ({})) : ({})
+        isFrozen = false;
+        selectedSensorIndex = index;
+        selectedSensorName = index >= 0 && index < sensorList.length ? sensorList[index] : "";
+        selectedSensorData = selectedSensorName.length > 0 && appBackend ? (appBackend.getSensorData(selectedSensorName, false) || ({})) : ({});
 
-        accelChart.clearSeries()
-        inclinoChart.clearSeries()
-        readingTimes = ({})
-        resetLiveMetrics()
+        accelChart.clearSeries();
+        inclinoChart.clearSeries();
+        readingTimes = ({});
+        resetLiveMetrics();
 
         if (appBackend && selectedSensorName.length > 0)
-            appBackend.registerLiveCharts(
-                selectedSensorName,
-                accelChart.seriesAt(0), accelChart.seriesAt(1), accelChart.seriesAt(2),
-                inclinoChart.seriesAt(0), inclinoChart.seriesAt(1)
-            )
+            appBackend.registerLiveCharts(selectedSensorName, accelChart.seriesAt(0), accelChart.seriesAt(1), accelChart.seriesAt(2), inclinoChart.seriesAt(0), inclinoChart.seriesAt(1));
     }
 
     property var readingTimes: ({})
@@ -100,125 +99,144 @@ Page {
         repeat: true
         running: page.visible
         onTriggered: {
-            const now = Date.now()
+            const now = Date.now();
             for (const field of Object.keys(page.readingTimes)) {
                 if (now - page.readingTimes[field] >= 15000) {
-                    page[field] = {"liveTemp": "-- °C", "liveBattery": "-- %",
-                                   "liveRssi": "-- dBm", "liveSampleRate": "-- Hz"}[field]
-                    delete page.readingTimes[field]
+                    page[field] = {
+                        "liveTemp": "-- °C",
+                        "liveBattery": "-- %",
+                        "liveRssi": "-- dBm",
+                        "liveSampleRate": "-- Hz"
+                    }[field];
+                    delete page.readingTimes[field];
                 }
             }
         }
     }
 
     function metricValue(data, keys) {
-        if (!data) return undefined
+        if (!data)
+            return undefined;
         for (let i = 0; i < keys.length; ++i) {
-            const value = data[keys[i]]
+            const value = data[keys[i]];
             if (value !== undefined && value !== null && value !== "")
-                return value
+                return value;
         }
-        return undefined
+        return undefined;
     }
 
     function formattedMetric(value, decimals, suffix, fallback) {
-        const numeric = Number(value)
-        return isFinite(numeric) ? numeric.toFixed(decimals) + suffix : fallback
+        const numeric = Number(value);
+        return isFinite(numeric) ? numeric.toFixed(decimals) + suffix : fallback;
     }
 
     function resetLiveMetrics() {
-        liveTemp = "-- °C"
-        liveBattery = "-- %"
-        liveRssi = "-- dBm"
-        liveSampleRate = "-- Hz"
+        liveTemp = "-- °C";
+        liveBattery = "-- %";
+        liveRssi = "-- dBm";
+        liveSampleRate = "-- Hz";
     }
 
     function updateLiveMetrics(data, replaceMissing) {
-        if (!data) return
-        const temp = metricValue(data, ["ACC/TEMPERATURE", "TEMPERATURE", "temp", "temperature"])
-        const battery = metricValue(data, ["BATTERY", "BAT_FUEL_GAUGE_REPSOC", "battery"])
-        const rssi = metricValue(data, ["CELLULAR_RSSI", "SIGNAL", "RSSI", "cellular_rssi"])
-        const sampleRate = metricValue(data, ["INFERRED_SAMPLE_RATE", "INFERED_SAMPLE_RATE", "inferred_sample_rate", "infered_sample_rate", "sample_rate"])
+        if (!data)
+            return;
+        const temp = metricValue(data, ["ACC/TEMPERATURE", "TEMPERATURE", "temp", "temperature"]);
+        const battery = metricValue(data, ["BATTERY", "BAT_FUEL_GAUGE_REPSOC", "battery"]);
+        const rssi = metricValue(data, ["CELLULAR_RSSI", "SIGNAL", "RSSI", "cellular_rssi"]);
+        const sampleRate = metricValue(data, ["INFERRED_SAMPLE_RATE", "INFERED_SAMPLE_RATE", "inferred_sample_rate", "infered_sample_rate", "sample_rate"]);
 
         if (temp !== undefined) {
-            readingTimes.liveTemp = Date.now()
-            liveTemp = formattedMetric(temp, 2, " °C", liveTemp)
-        }
-        else if (replaceMissing) liveTemp = "-- °C"
+            readingTimes.liveTemp = Date.now();
+            liveTemp = formattedMetric(temp, 2, " °C", liveTemp);
+        } else if (replaceMissing)
+            liveTemp = "-- °C";
         if (battery !== undefined) {
-            readingTimes.liveBattery = Date.now()
-            liveBattery = formattedMetric(battery, 1, " %", liveBattery)
-        }
-        else if (replaceMissing) liveBattery = "-- %"
+            readingTimes.liveBattery = Date.now();
+            liveBattery = formattedMetric(battery, 1, " %", liveBattery);
+        } else if (replaceMissing)
+            liveBattery = "-- %";
         if (rssi !== undefined) {
-            readingTimes.liveRssi = Date.now()
-            liveRssi = formattedMetric(rssi, 0, " dBm", liveRssi)
-        }
-        else if (replaceMissing) liveRssi = "-- dBm"
+            readingTimes.liveRssi = Date.now();
+            liveRssi = formattedMetric(rssi, 0, " dBm", liveRssi);
+        } else if (replaceMissing)
+            liveRssi = "-- dBm";
         if (sampleRate !== undefined) {
-            readingTimes.liveSampleRate = Date.now()
-            liveSampleRate = formattedMetric(sampleRate, 1, " Hz", liveSampleRate)
-        }
-        else if (replaceMissing) liveSampleRate = "-- Hz"
+            readingTimes.liveSampleRate = Date.now();
+            liveSampleRate = formattedMetric(sampleRate, 1, " Hz", liveSampleRate);
+        } else if (replaceMissing)
+            liveSampleRate = "-- Hz";
     }
 
     function saveLocation() {
-        if (!appBackend || editNameField.text.trim().length === 0) return
-        const oldName = locationName
-        const newName = editNameField.text.trim()
-        appBackend.updateLocationMeta(oldName, newName, editDescField.text.trim(), tempLat, tempLon)
-        locationName = newName
-        isEditing = false
-        loadData()
+        if (!appBackend || editNameField.text.trim().length === 0)
+            return;
+        const oldName = locationName;
+        const newName = editNameField.text.trim();
+        appBackend.updateLocationMeta(oldName, newName, editDescField.text.trim(), tempLat, tempLon);
+        locationName = newName;
+        isEditing = false;
+        loadData();
         if (typeof root !== "undefined") {
-            root.activePage = "loc_" + newName
-            if (root.refreshSidebar) root.refreshSidebar()
+            root.activePage = "loc_" + newName;
+            if (root.refreshSidebar)
+                root.refreshSidebar();
         }
     }
 
     function openSelectedSensor() {
-        if (selectedSensorName.length === 0) return
+        if (selectedSensorName.length === 0)
+            return;
         if (typeof root !== "undefined" && root.navigateTo)
-            root.navigateTo("sensor_" + selectedSensorName, "pages/Sensor.qml", {"sensorName": selectedSensorName})
+            root.navigateTo("sensor_" + selectedSensorName, "pages/Sensor.qml", {
+                "sensorName": selectedSensorName
+            });
     }
 
     function addSensor() {
         if (typeof root !== "undefined" && root.openAddSensor)
-            root.openAddSensor(locationName)
+            root.openAddSensor(locationName);
     }
 
     Component.onCompleted: {
         if (appBackend)
-            appBackend.setLiveChartsPaused(false)
-        loadData()
+            appBackend.setLiveChartsPaused(false);
+        loadData();
     }
     Component.onDestruction: {
         if (appBackend) {
-            appBackend.setLiveChartsPaused(false)
+            appBackend.setLiveChartsPaused(false);
             if (selectedSensorName.length > 0)
-                appBackend.registerLiveCharts(selectedSensorName, null, null, null, null, null)
+                appBackend.registerLiveCharts(selectedSensorName, null, null, null, null, null);
         }
     }
 
     Connections {
         target: page.appBackend
-        function onSensorAdded() { page.loadData() }
-        function onLocationAdded() { page.loadData() }
+        function onSensorAdded() {
+            page.loadData();
+        }
+        function onLocationAdded() {
+            page.loadData();
+        }
         function onIndicatorsUpdated(data) {
             if (data.device_id !== page.selectedSensorName)
-                return
+                return;
             // Telemetry batches are partial.  Preserve the last known values for
             // metrics that are not present in this particular batch.
-            page.updateLiveMetrics(data, false)
+            page.updateLiveMetrics(data, false);
         }
     }
 
-    Plugin { id: osmPlugin; name: "osm" }
+    Plugin {
+        id: osmPlugin
+        name: "osm"
+    }
 
     GeocodeModel {
         id: geocodeModel
         plugin: osmPlugin
-        onStatusChanged: if (status === GeocodeModel.Ready && count > 0) searchResults.open()
+        onStatusChanged: if (status === GeocodeModel.Ready && count > 0)
+            searchResults.open()
     }
 
     ScrollView {
@@ -231,7 +249,9 @@ Page {
             width: parent.width
             spacing: 20
 
-            Item { Layout.preferredHeight: page.width < 720 ? 14 : 22 }
+            Item {
+                Layout.preferredHeight: page.width < 720 ? 14 : 22
+            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -244,7 +264,12 @@ Page {
                     Layout.preferredHeight: 46
                     radius: 12
                     color: Theme.accentSoft
-                    LucideIcon { anchors.centerIn: parent; icon: Icons.location; size: Theme.iconSizeLarge; color: Theme.accent }
+                    LucideIcon {
+                        anchors.centerIn: parent
+                        icon: Icons.location
+                        size: Theme.iconSizeLarge
+                        color: Theme.accent
+                    }
                 }
 
                 ColumnLayout {
@@ -266,8 +291,7 @@ Page {
                         font.pixelSize: 18
                     }
                     Text {
-                        text: page.sensorList.length + " registered sensor" + (page.sensorList.length === 1 ? "" : "s") +
-                              "  ·  " + page.tempLat.toFixed(5) + ", " + page.tempLon.toFixed(5)
+                        text: page.sensorList.length + " registered sensor" + (page.sensorList.length === 1 ? "" : "s") + "  ·  " + page.tempLat.toFixed(5) + ", " + page.tempLon.toFixed(5)
                         color: Theme.subText
                         font.pixelSize: 12
                         elide: Text.ElideRight
@@ -277,28 +301,31 @@ Page {
 
                 ActionButton {
                     visible: !page.isEditing
-                    iconName: Icons.add; text: "Add sensor"
+                    iconName: Icons.add
+                    text: "Add sensor"
                     isAccent: true
                     onClicked: page.addSensor()
                 }
                 ActionButton {
                     visible: !page.isEditing
-                    iconName: Icons.edit; text: "Edit"
+                    iconName: Icons.edit
+                    text: "Edit"
                     onClicked: page.isEditing = true
                 }
                 ActionButton {
                     visible: page.isEditing
                     text: I18n.t("common.cancel", "Cancel")
                     onClicked: {
-                        page.isEditing = false
-                        page.tempLat = Number(page.locData.lat || 0)
-                        page.tempLon = Number(page.locData.lon || 0)
-                        page.loadData()
+                        page.isEditing = false;
+                        page.tempLat = Number(page.locData.lat || 0);
+                        page.tempLon = Number(page.locData.lon || 0);
+                        page.loadData();
                     }
                 }
                 ActionButton {
                     visible: page.isEditing
-                    iconName: Icons.save; text: "Save"
+                    iconName: Icons.save
+                    text: "Save"
                     isAccent: true
                     enabled: editNameField.text.trim().length > 0
                     onClicked: page.saveLocation()
@@ -328,8 +355,18 @@ Page {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: I18n.t("location.overview", "Location overview"); color: Theme.text; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
-                            LucideIcon { icon: Icons.location; color: Theme.accent; size: Theme.iconSizeSmall }
+                            Text {
+                                text: I18n.t("location.overview", "Location overview")
+                                color: Theme.text
+                                font.pixelSize: 18
+                                font.bold: true
+                                Layout.fillWidth: true
+                            }
+                            LucideIcon {
+                                icon: Icons.location
+                                color: Theme.accent
+                                size: Theme.iconSizeSmall
+                            }
                         }
 
                         Text {
@@ -348,20 +385,46 @@ Page {
                             placeholderText: I18n.t("location.descriptionPlaceholder", "Location description")
                         }
 
-                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: Theme.divider
+                        }
 
                         GridLayout {
                             Layout.fillWidth: true
                             columns: 2
                             columnSpacing: 10
                             rowSpacing: 10
-                            MetricBox { labelText: I18n.t("location.sensorsCount", "Sensors"); valueText: String(page.sensorList.length); iconText: Icons.sensor; accentColor: Theme.info }
-                            MetricBox { labelText: I18n.t("location.mapZoom", "Map zoom"); valueText: Number(locationMap.zoomLevel).toFixed(1); iconText: Icons.zoom; accentColor: Theme.accent }
-                            MetricBox { labelText: I18n.t("location.latitude", "Latitude"); valueText: page.tempLat.toFixed(5); iconText: Icons.mapPin; accentColor: Theme.warning }
-                            MetricBox { labelText: I18n.t("location.longitude", "Longitude"); valueText: page.tempLon.toFixed(5); iconText: Icons.mapPin; accentColor: Theme.warning }
+                            MetricBox {
+                                labelText: I18n.t("location.sensorsCount", "Sensors")
+                                valueText: String(page.sensorList.length)
+                                iconText: Icons.sensor
+                                accentColor: Theme.info
+                            }
+                            MetricBox {
+                                labelText: I18n.t("location.mapZoom", "Map zoom")
+                                valueText: Number(locationMap.zoomLevel).toFixed(1)
+                                iconText: Icons.zoom
+                                accentColor: Theme.accent
+                            }
+                            MetricBox {
+                                labelText: I18n.t("location.latitude", "Latitude")
+                                valueText: page.tempLat.toFixed(5)
+                                iconText: Icons.mapPin
+                                accentColor: Theme.warning
+                            }
+                            MetricBox {
+                                labelText: I18n.t("location.longitude", "Longitude")
+                                valueText: page.tempLon.toFixed(5)
+                                iconText: Icons.mapPin
+                                accentColor: Theme.warning
+                            }
                         }
 
-                        Item { Layout.fillHeight: true }
+                        Item {
+                            Layout.fillHeight: true
+                        }
                     }
                 }
 
@@ -400,11 +463,18 @@ Page {
                                         placeholderText: I18n.t("location.searchPlaceholder", "Search place or coordinates")
                                         onAccepted: {
                                             if (text.trim().length > 0) {
-                                                geocodeModel.query = text.trim()
-                                                geocodeModel.update()
+                                                geocodeModel.query = text.trim();
+                                                geocodeModel.update();
                                             }
                                         }
-                                        LucideIcon { anchors.left: parent.left; anchors.leftMargin: 13; anchors.verticalCenter: parent.verticalCenter; icon: Icons.search; color: mapSearchField.activeFocus ? Theme.accent : Theme.mutedText; size: Theme.iconSizeSmall }
+                                        LucideIcon {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 13
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            icon: Icons.search
+                                            color: mapSearchField.activeFocus ? Theme.accent : Theme.mutedText
+                                            size: Theme.iconSizeSmall
+                                        }
                                     }
 
                                     Popup {
@@ -413,7 +483,11 @@ Page {
                                         width: mapSearchField.width
                                         height: Math.min(230, Math.max(48, geocodeModel.count * 50))
                                         padding: 4
-                                        background: Rectangle { color: Theme.dialog; radius: 9; border.color: Theme.borderLight }
+                                        background: Rectangle {
+                                            color: Theme.dialog
+                                            radius: 9
+                                            border.color: Theme.borderLight
+                                        }
                                         contentItem: ListView {
                                             clip: true
                                             model: geocodeModel
@@ -426,13 +500,16 @@ Page {
                                                     font.pixelSize: 12
                                                     elide: Text.ElideRight
                                                 }
-                                                background: Rectangle { radius: 7; color: highlighted ? Theme.accent : (hovered ? Theme.controlHover : "transparent") }
+                                                background: Rectangle {
+                                                    radius: 7
+                                                    color: highlighted ? Theme.accent : (hovered ? Theme.controlHover : "transparent")
+                                                }
                                                 onClicked: {
-                                                    page.tempLat = locationData.coordinate.latitude
-                                                    page.tempLon = locationData.coordinate.longitude
-                                                    locationMap.center = locationData.coordinate
-                                                    mapSearchField.text = locationData.address.text || ""
-                                                    searchResults.close()
+                                                    page.tempLat = locationData.coordinate.latitude;
+                                                    page.tempLon = locationData.coordinate.longitude;
+                                                    locationMap.center = locationData.coordinate;
+                                                    mapSearchField.text = locationData.address.text || "";
+                                                    searchResults.close();
                                                 }
                                             }
                                         }
@@ -440,19 +517,25 @@ Page {
                                 }
 
                                 WinButton {
-                                    iconName: Icons.search; text: "Find"
+                                    iconName: Icons.search
+                                    text: "Find"
                                     Layout.preferredWidth: 82
                                     onClicked: {
                                         if (mapSearchField.text.trim().length > 0) {
-                                            geocodeModel.query = mapSearchField.text.trim()
-                                            geocodeModel.update()
+                                            geocodeModel.query = mapSearchField.text.trim();
+                                            geocodeModel.update();
                                         }
                                     }
                                 }
                             }
                         }
 
-                        Rectangle { visible: page.isEditing; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+                        Rectangle {
+                            visible: page.isEditing
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: Theme.divider
+                        }
 
                         Item {
                             Layout.fillWidth: true
@@ -475,15 +558,37 @@ Page {
                                         id: locationPin
                                         width: 42
                                         height: 52
-                                        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 38; height: 38; radius: 19; color: Theme.accent; border.color: "white"; border.width: 3; LucideIcon { anchors.centerIn: parent; icon: Icons.location; color: Theme.accentText; size: Theme.iconSizeSmall } }
-                                        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: 34; width: 10; height: 10; rotation: 45; color: Theme.accent }
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: 38
+                                            height: 38
+                                            radius: 19
+                                            color: Theme.accent
+                                            border.color: "white"
+                                            border.width: 3
+                                            LucideIcon {
+                                                anchors.centerIn: parent
+                                                icon: Icons.location
+                                                color: Theme.accentText
+                                                size: Theme.iconSizeSmall
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 34
+                                            width: 10
+                                            height: 10
+                                            rotation: 45
+                                            color: Theme.accent
+                                        }
                                     }
                                 }
 
                                 WheelHandler {
                                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                    onWheel: function(event) {
-                                        locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)))
+                                    onWheel: function (event) {
+                                        locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + (event.angleDelta.y > 0 ? 0.75 : -0.75)));
                                     }
                                 }
                                 DragHandler {
@@ -491,29 +596,35 @@ Page {
                                     acceptedButtons: Qt.LeftButton
                                     property real lastX: 0
                                     property real lastY: 0
-                                    onActiveChanged: if (active) { lastX = translation.x; lastY = translation.y }
+                                    onActiveChanged: if (active) {
+                                        lastX = translation.x;
+                                        lastY = translation.y;
+                                    }
                                     onTranslationChanged: {
-                                        if (!active) return
-                                        const dx = translation.x - lastX
-                                        const dy = translation.y - lastY
-                                        locationMap.pan(Math.round(-dx), Math.round(-dy))
-                                        lastX = translation.x
-                                        lastY = translation.y
+                                        if (!active)
+                                            return;
+                                        const dx = translation.x - lastX;
+                                        const dy = translation.y - lastY;
+                                        locationMap.pan(Math.round(-dx), Math.round(-dy));
+                                        lastX = translation.x;
+                                        lastY = translation.y;
                                     }
                                 }
                                 PinchHandler {
                                     target: null
                                     property real startZoom: 0
-                                    onActiveChanged: if (active) startZoom = locationMap.zoomLevel
-                                    onScaleChanged: if (active) locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, startZoom + Math.log(scale) / Math.log(2)))
+                                    onActiveChanged: if (active)
+                                        startZoom = locationMap.zoomLevel
+                                    onScaleChanged: if (active)
+                                        locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, Math.min(locationMap.maximumZoomLevel, startZoom + Math.log(scale) / Math.log(2)))
                                 }
                                 TapHandler {
                                     enabled: page.isEditing
                                     acceptedButtons: Qt.LeftButton
-                                    onDoubleTapped: function(eventPoint) {
-                                        const coord = locationMap.toCoordinate(eventPoint.position)
-                                        page.tempLat = coord.latitude
-                                        page.tempLon = coord.longitude
+                                    onDoubleTapped: function (eventPoint) {
+                                        const coord = locationMap.toCoordinate(eventPoint.position);
+                                        page.tempLat = coord.latitude;
+                                        page.tempLon = coord.longitude;
                                     }
                                 }
                             }
@@ -523,9 +634,21 @@ Page {
                                 anchors.top: parent.top
                                 anchors.margins: 10
                                 spacing: 5
-                                MapButton { iconText: Icons.plus; tip: "Zoom in"; onClicked: locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1) }
-                                MapButton { iconText: Icons.minus; tip: "Zoom out"; onClicked: locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, locationMap.zoomLevel - 1) }
-                                MapButton { iconText: Icons.pinPoint; tip: "Center on location"; onClicked: locationMap.center = QtPositioning.coordinate(page.tempLat, page.tempLon) }
+                                MapButton {
+                                    iconText: Icons.plus
+                                    tip: "Zoom in"
+                                    onClicked: locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1)
+                                }
+                                MapButton {
+                                    iconText: Icons.minus
+                                    tip: "Zoom out"
+                                    onClicked: locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, locationMap.zoomLevel - 1)
+                                }
+                                MapButton {
+                                    iconText: Icons.pinPoint
+                                    tip: "Center on location"
+                                    onClicked: locationMap.center = QtPositioning.coordinate(page.tempLat, page.tempLon)
+                                }
                             }
 
                             Rectangle {
@@ -537,7 +660,13 @@ Page {
                                 radius: 8
                                 color: Theme.card
                                 border.color: Theme.border
-                                Text { id: mapHelp; anchors.centerIn: parent; text: page.isEditing ? "Pan/zoom · Double-click to move location" : "Pan with mouse · Scroll or pinch to zoom"; color: Theme.subText; font.pixelSize: 10 }
+                                Text {
+                                    id: mapHelp
+                                    anchors.centerIn: parent
+                                    text: page.isEditing ? "Pan/zoom · Double-click to move location" : "Pan with mouse · Scroll or pinch to zoom"
+                                    color: Theme.subText
+                                    font.pixelSize: 10
+                                }
                             }
                         }
                     }
@@ -566,19 +695,31 @@ Page {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Text { text: I18n.t("location.sensors", "Sensors at this location"); color: Theme.text; font.pixelSize: 19; font.bold: true }
-                            Text { text: I18n.t("location.sensorsHelp", "Select a sensor to review its current state and live motion channels."); color: Theme.subText; font.pixelSize: 11 }
+                            Text {
+                                text: I18n.t("location.sensors", "Sensors at this location")
+                                color: Theme.text
+                                font.pixelSize: 19
+                                font.bold: true
+                            }
+                            Text {
+                                text: I18n.t("location.sensorsHelp", "Select a sensor to review its current state and live motion channels.")
+                                color: Theme.subText
+                                font.pixelSize: 11
+                            }
                         }
-                        ActionButton { iconName: Icons.add; text: "Add sensor"; isAccent: true; onClicked: page.addSensor() }
+                        ActionButton {
+                            iconName: Icons.add
+                            text: "Add sensor"
+                            isAccent: true
+                            onClicked: page.addSensor()
+                        }
                     }
 
                     GridLayout {
                         id: sensorDetailGrid
                         readonly property int compactPickerHeight: 62
                         Layout.fillWidth: true
-                        Layout.preferredHeight: page.compact
-                            ? compactPickerHeight + sensorDetailPane.implicitHeight + rowSpacing
-                            : Math.max(470, sensorDetailPane.implicitHeight)
+                        Layout.preferredHeight: page.compact ? compactPickerHeight + sensorDetailPane.implicitHeight + rowSpacing : Math.max(470, sensorDetailPane.implicitHeight)
                         columns: page.compact ? 1 : 2
                         columnSpacing: 18
                         rowSpacing: 16
@@ -606,9 +747,7 @@ Page {
                                 delegate: Button {
                                     id: sensorItem
                                     readonly property int visibleItems: Math.max(1, Math.min(page.sensorList.length, 3))
-                                    width: page.compact
-                                        ? Math.max(170, (sensorListView.width - (visibleItems - 1) * sensorListView.spacing) / visibleItems)
-                                        : sensorListView.width
+                                    width: page.compact ? Math.max(170, (sensorListView.width - (visibleItems - 1) * sensorListView.spacing) / visibleItems) : sensorListView.width
                                     height: page.compact ? sensorListView.height : 56
                                     padding: 0
                                     leftPadding: 12
@@ -620,14 +759,36 @@ Page {
                                     }
                                     contentItem: RowLayout {
                                         spacing: 10
-                                        LucideIcon { icon: Icons.sensor; color: page.selectedSensorIndex === index ? Theme.accentText : Theme.info; size: Theme.iconSizeSmall }
+                                        LucideIcon {
+                                            icon: Icons.sensor
+                                            color: page.selectedSensorIndex === index ? Theme.accentText : Theme.info
+                                            size: Theme.iconSizeSmall
+                                        }
                                         ColumnLayout {
                                             Layout.fillWidth: true
                                             spacing: 0
-                                            Text { text: modelData; color: page.selectedSensorIndex === index ? Theme.accentText : Theme.text; font.pixelSize: 12; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                            Text { text: I18n.t("location.inspectionSensor", "Inspection sensor"); color: page.selectedSensorIndex === index ? Theme.accentSubText : Theme.subText; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+                                            Text {
+                                                text: modelData
+                                                color: page.selectedSensorIndex === index ? Theme.accentText : Theme.text
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: I18n.t("location.inspectionSensor", "Inspection sensor")
+                                                color: page.selectedSensorIndex === index ? Theme.accentSubText : Theme.subText
+                                                font.pixelSize: 10
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
                                         }
-                                        LucideIcon { visible: !page.compact; icon: Icons.chevronRight; color: page.selectedSensorIndex === index ? Theme.accentText : Theme.mutedText; size: 10 }
+                                        LucideIcon {
+                                            visible: !page.compact
+                                            icon: Icons.chevronRight
+                                            color: page.selectedSensorIndex === index ? Theme.accentText : Theme.mutedText
+                                            size: 10
+                                        }
                                     }
                                 }
                             }
@@ -655,18 +816,36 @@ Page {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 4
-                                        Text { text: page.selectedSensorData.name || page.selectedSensorName; color: Theme.text; font.pixelSize: 18; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Text { text: page.selectedSensorData.description || "No sensor description"; color: Theme.subText; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Text {
+                                            text: page.selectedSensorData.name || page.selectedSensorName
+                                            color: Theme.text
+                                            font.pixelSize: 18
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: page.selectedSensorData.description || "No sensor description"
+                                            color: Theme.subText
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
                                     }
-                                    ActionButton { iconName: Icons.externalLink; text: I18n.t("common.open", "Open"); onClicked: page.openSelectedSensor() }
+                                    ActionButton {
+                                        iconName: Icons.externalLink
+                                        text: I18n.t("common.open", "Open")
+                                        onClicked: page.openSelectedSensor()
+                                    }
                                     ActionButton {
                                         iconName: Icons.trash
                                         Accessible.name: I18n.t("nav.deleteSensor", "Delete sensor")
                                         isDanger: true
                                         Layout.preferredWidth: 38
                                         onClicked: {
-                                            if (page.appBackend) page.appBackend.deleteSensor(page.selectedSensorName)
-                                            page.loadData()
+                                            if (page.appBackend)
+                                                page.appBackend.deleteSensor(page.selectedSensorName);
+                                            page.loadData();
                                         }
                                         ToolTip.visible: hovered
                                         ToolTip.text: I18n.t("nav.deleteSensor", "Delete sensor")
@@ -678,10 +857,30 @@ Page {
                                     columns: width >= 640 ? 4 : 2
                                     columnSpacing: 12
                                     rowSpacing: 12
-                                    MetricBox { labelText: I18n.t("sensor.temperature", "Temperature"); valueText: page.liveTemp; iconText: Icons.temp; accentColor: Theme.warning }
-                                    MetricBox { labelText: I18n.t("sensor.battery", "Battery"); valueText: page.liveBattery; iconText: Icons.battery; accentColor: Theme.success }
-                                    MetricBox { labelText: I18n.t("sensor.signal", "Signal"); valueText: page.liveRssi; iconText: Icons.signal; accentColor: Theme.info }
-                                    MetricBox { labelText: I18n.t("sensor.sampleRate", "Sample rate"); valueText: page.liveSampleRate; iconText: Icons.sampleRate; accentColor: Theme.accent }
+                                    MetricBox {
+                                        labelText: I18n.t("sensor.temperature", "Temperature")
+                                        valueText: page.liveTemp
+                                        iconText: Icons.temp
+                                        accentColor: Theme.warning
+                                    }
+                                    MetricBox {
+                                        labelText: I18n.t("sensor.battery", "Battery")
+                                        valueText: page.liveBattery
+                                        iconText: Icons.battery
+                                        accentColor: Theme.success
+                                    }
+                                    MetricBox {
+                                        labelText: I18n.t("sensor.signal", "Signal")
+                                        valueText: page.liveRssi
+                                        iconText: Icons.signal
+                                        accentColor: Theme.info
+                                    }
+                                    MetricBox {
+                                        labelText: I18n.t("sensor.sampleRate", "Sample rate")
+                                        valueText: page.liveSampleRate
+                                        iconText: Icons.sampleRate
+                                        accentColor: Theme.accent
+                                    }
                                 }
 
                                 GridLayout {
@@ -701,9 +900,21 @@ Page {
                                         frozen: page.isFrozen
                                         panMode: page.accelPanMode
                                         seriesModel: [
-                                            {"label": "X", "color": Theme.axisX, "visible": true},
-                                            {"label": "Y", "color": Theme.axisY, "visible": true},
-                                            {"label": "Z", "color": Theme.axisZ, "visible": true}
+                                            {
+                                                "label": "X",
+                                                "color": Theme.axisX,
+                                                "visible": true
+                                            },
+                                            {
+                                                "label": "Y",
+                                                "color": Theme.axisY,
+                                                "visible": true
+                                            },
+                                            {
+                                                "label": "Z",
+                                                "color": Theme.axisZ,
+                                                "visible": true
+                                            }
                                         ]
                                         onFreezeToggled: page.isFrozen = !page.isFrozen
                                         onPanModeToggled: page.accelPanMode = !page.accelPanMode
@@ -722,9 +933,18 @@ Page {
                                             frozenYLimit: 8
                                             initialXMax: 60
                                             seriesDefinitions: [
-                                                {"name": "X Axis", "color": Theme.axisX},
-                                                {"name": "Y Axis", "color": Theme.axisY},
-                                                {"name": "Z Axis", "color": Theme.axisZ}
+                                                {
+                                                    "name": "X Axis",
+                                                    "color": Theme.axisX
+                                                },
+                                                {
+                                                    "name": "Y Axis",
+                                                    "color": Theme.axisY
+                                                },
+                                                {
+                                                    "name": "Z Axis",
+                                                    "color": Theme.axisZ
+                                                }
                                             ]
                                         }
                                     }
@@ -738,8 +958,16 @@ Page {
                                         frozen: page.isFrozen
                                         panMode: page.inclPanMode
                                         seriesModel: [
-                                            {"label": "Pitch", "color": Theme.pitch, "visible": true},
-                                            {"label": "Roll", "color": Theme.roll, "visible": true}
+                                            {
+                                                "label": "Pitch",
+                                                "color": Theme.pitch,
+                                                "visible": true
+                                            },
+                                            {
+                                                "label": "Roll",
+                                                "color": Theme.roll,
+                                                "visible": true
+                                            }
                                         ]
                                         onFreezeToggled: page.isFrozen = !page.isFrozen
                                         onPanModeToggled: page.inclPanMode = !page.inclPanMode
@@ -757,8 +985,14 @@ Page {
                                             defaultYMax: 90
                                             initialXMax: 60
                                             seriesDefinitions: [
-                                                {"name": "Pitch", "color": Theme.pitch},
-                                                {"name": "Roll", "color": Theme.roll}
+                                                {
+                                                    "name": "Pitch",
+                                                    "color": Theme.pitch
+                                                },
+                                                {
+                                                    "name": "Roll",
+                                                    "color": Theme.roll
+                                                }
                                             ]
                                         }
                                     }
@@ -769,16 +1003,36 @@ Page {
                                 anchors.centerIn: parent
                                 visible: page.selectedSensorName.length === 0
                                 spacing: 10
-                                LucideIcon { icon: Icons.sensor; color: Theme.mutedText; opacity: 0.45; size: 46; Layout.alignment: Qt.AlignHCenter }
-                                Text { text: page.sensorList.length === 0 ? "No sensors are installed at this location." : "Select a sensor to view telemetry."; color: Theme.subText; font.pixelSize: 13; Layout.alignment: Qt.AlignHCenter }
-                                ActionButton { visible: page.sensorList.length === 0; iconName: Icons.add; text: "Add first sensor"; isAccent: true; Layout.alignment: Qt.AlignHCenter; onClicked: page.addSensor() }
+                                LucideIcon {
+                                    icon: Icons.sensor
+                                    color: Theme.mutedText
+                                    opacity: 0.45
+                                    size: 46
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+                                Text {
+                                    text: page.sensorList.length === 0 ? "No sensors are installed at this location." : "Select a sensor to view telemetry."
+                                    color: Theme.subText
+                                    font.pixelSize: 13
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+                                ActionButton {
+                                    visible: page.sensorList.length === 0
+                                    iconName: Icons.add
+                                    text: "Add first sensor"
+                                    isAccent: true
+                                    Layout.alignment: Qt.AlignHCenter
+                                    onClicked: page.addSensor()
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Item { Layout.preferredHeight: 18 }
+            Item {
+                Layout.preferredHeight: 18
+            }
         }
     }
 }

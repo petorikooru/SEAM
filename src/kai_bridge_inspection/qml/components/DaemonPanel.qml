@@ -45,8 +45,7 @@ Rectangle {
                 implicitWidth: stateText.implicitWidth + 18
                 implicitHeight: 28
                 radius: 14
-                color: daemonController.mqttConnected ? "#1F7A4D" :
-                       daemonController.running ? Theme.controlBg : Theme.danger
+                color: daemonController.mqttConnected ? "#1F7A4D" : daemonController.running ? Theme.controlBg : Theme.danger
                 Text {
                     id: stateText
                     anchors.centerIn: parent
@@ -68,7 +67,7 @@ Rectangle {
                 text: I18n.t("nodeRed.connectStreams", "Connect streams")
                 isAccent: !daemonController.collectionEnabled
                 enabled: !daemonController.collectionEnabled
-                onClicked: daemonController.startCollection()
+                onClicked: daemonController.connectStreams()
             }
             WinButton {
                 text: I18n.t("nodeRed.pauseStreams", "Pause")
@@ -78,7 +77,7 @@ Rectangle {
             WinButton {
                 text: I18n.t("nodeRed.reconnectStreams", "Reconnect")
                 enabled: daemonController.running
-                onClicked: daemonController.restartDaemon()
+                onClicked: daemonController.connectStreams()
             }
             WinButton {
                 text: I18n.t("nodeRed.disconnectStreams", "Disconnect")

@@ -21,122 +21,122 @@ Item {
 
     function initializeSeries() {
         if (seriesObjects.length > 0)
-            return
-        const created = []
+            return;
+        const created = [];
         for (let i = 0; i < seriesDefinitions.length; ++i) {
-            const definition = seriesDefinitions[i]
-            const series = chart.createSeries(ChartView.SeriesTypeLine, definition.name, axisX, axisY)
-            series.color = definition.color
-            series.width = definition.width || 2
-            series.useOpenGL = false
-            series.pointsReplaced.connect(queueLiveFit)
-            series.pointsRemoved.connect(queueLiveFit)
-            created.push(series)
+            const definition = seriesDefinitions[i];
+            const series = chart.createSeries(ChartView.SeriesTypeLine, definition.name, axisX, axisY);
+            series.color = definition.color;
+            series.width = definition.width || 2;
+            series.useOpenGL = false;
+            series.pointsReplaced.connect(queueLiveFit);
+            series.pointsRemoved.connect(queueLiveFit);
+            created.push(series);
         }
-        seriesObjects = created
+        seriesObjects = created;
     }
 
     function seriesAt(index) {
-        return index >= 0 && index < seriesObjects.length ? seriesObjects[index] : null
+        return index >= 0 && index < seriesObjects.length ? seriesObjects[index] : null;
     }
 
     function setSeriesVisible(index, visible) {
-        const series = seriesAt(index)
+        const series = seriesAt(index);
         if (series) {
-            series.visible = visible
-            queueLiveFit()
+            series.visible = visible;
+            queueLiveFit();
         }
     }
 
     function clearSeries() {
         for (let i = 0; i < seriesObjects.length; ++i)
-            seriesObjects[i].clear()
+            seriesObjects[i].clear();
     }
 
     function dataMaximum() {
-        const primary = seriesAt(0)
+        const primary = seriesAt(0);
         if (primary && primary.count > 0)
-            return Math.max(initialXMax, primary.at(primary.count - 1).x)
-        return initialXMax
+            return Math.max(initialXMax, primary.at(primary.count - 1).x);
+        return initialXMax;
     }
 
     function setFrozenYRange(lower, upper) {
-        const span = Math.max(0.0001, Math.min(2 * frozenYLimit, upper - lower))
-        const bottom = Math.max(-frozenYLimit, Math.min(frozenYLimit - span, lower))
+        const span = Math.max(0.0001, Math.min(2 * frozenYLimit, upper - lower));
+        const bottom = Math.max(-frozenYLimit, Math.min(frozenYLimit - span, lower));
         // Set the far edge first when moving to a disjoint range.
         if (bottom >= axisY.max) {
-            axisY.max = bottom + span
-            axisY.min = bottom
+            axisY.max = bottom + span;
+            axisY.min = bottom;
         } else {
-            axisY.min = bottom
-            axisY.max = bottom + span
+            axisY.min = bottom;
+            axisY.max = bottom + span;
         }
     }
 
     function queueLiveFit() {
         if (!frozen && autoScaleY)
-            liveFitTimer.start()
+            liveFitTimer.start();
     }
 
     Timer {
         id: liveFitTimer
         interval: 50
-        onTriggered: if (!root.frozen) root.fitYRange()
+        onTriggered: if (!root.frozen)
+            root.fitYRange()
     }
 
     function fitYRange() {
         if (!autoScaleY) {
-            setFrozenYRange(-frozenYLimit, frozenYLimit)
-            return
+            setFrozenYRange(-frozenYLimit, frozenYLimit);
+            return;
         }
-        let lower = Infinity
-        let upper = -Infinity
+        let lower = Infinity;
+        let upper = -Infinity;
         for (const series of seriesObjects) {
             if (!series.visible)
-                continue
+                continue;
             for (let index = 0; index < series.count; ++index) {
-                const point = series.at(index)
+                const point = series.at(index);
                 if (point.x < axisX.min || point.x > axisX.max)
-                    continue
-                const value = point.y
+                    continue;
+                const value = point.y;
                 if (Number.isFinite(value)) {
-                    lower = Math.min(lower, value)
-                    upper = Math.max(upper, value)
+                    lower = Math.min(lower, value);
+                    upper = Math.max(upper, value);
                 }
             }
         }
 
         if (lower > upper) {
-            setFrozenYRange(frozen ? -frozenYLimit : defaultYMin,
-                            frozen ? frozenYLimit : defaultYMax)
-            return
+            setFrozenYRange(frozen ? -frozenYLimit : defaultYMin, frozen ? frozenYLimit : defaultYMax);
+            return;
         }
 
-        lower = Math.max(-frozenYLimit, Math.min(frozenYLimit, lower))
-        upper = Math.max(-frozenYLimit, Math.min(frozenYLimit, upper))
-        const padding = Math.max((upper - lower) * 0.08, frozenYLimit / 1000)
-        setFrozenYRange(lower - padding, upper + padding)
+        lower = Math.max(-frozenYLimit, Math.min(frozenYLimit, lower));
+        upper = Math.max(-frozenYLimit, Math.min(frozenYLimit, upper));
+        const padding = Math.max((upper - lower) * 0.08, frozenYLimit / 1000);
+        setFrozenYRange(lower - padding, upper + padding);
     }
 
     function resetView() {
-        axisX.min = 0
-        axisX.max = frozen ? dataMaximum() : initialXMax
-        fitYRange()
+        axisX.min = 0;
+        axisX.max = frozen ? dataMaximum() : initialXMax;
+        fitYRange();
     }
 
     function adjustFrozenRange() {
         if (frozen)
-            resetView()
+            resetView();
     }
 
     onAutoScaleYChanged: fitYRange()
     Component.onCompleted: {
-        initializeSeries()
-        fitYRange()
+        initializeSeries();
+        fitYRange();
     }
     onFrozenChanged: {
         if (!frozen)
-            resetView()
+            resetView();
     }
 
     ChartView {
@@ -178,7 +178,11 @@ Item {
             border.width: 1
             visible: false
             z: 10
-            Rectangle { anchors.fill: parent; color: Theme.accent; opacity: 0.18 }
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.accent
+                opacity: 0.18
+            }
         }
 
         MouseArea {
@@ -191,114 +195,108 @@ Item {
             property real startY: 0
 
             function clampedXRange(newMin, newMax) {
-                const maxLimit = root.dataMaximum()
-                const span = newMax - newMin
+                const maxLimit = root.dataMaximum();
+                const span = newMax - newMin;
                 if (newMin < 0) {
-                    newMin = 0
-                    newMax = span
+                    newMin = 0;
+                    newMax = span;
                 }
                 if (newMax > maxLimit) {
-                    newMax = maxLimit
-                    newMin = Math.max(0, newMax - span)
+                    newMax = maxLimit;
+                    newMin = Math.max(0, newMax - span);
                 }
-                return [newMin, newMax]
+                return [newMin, newMax];
             }
 
             onPressed: mouse => {
                 if (!root.frozen)
-                    return
+                    return;
                 if (root.panMode) {
-                    lastX = mouse.x
+                    lastX = mouse.x;
                 } else {
-                    startX = mouse.x
-                    startY = mouse.y
-                    zoomRect.x = startX
-                    zoomRect.y = startY
-                    zoomRect.width = 0
-                    zoomRect.height = 0
-                    zoomRect.visible = true
+                    startX = mouse.x;
+                    startY = mouse.y;
+                    zoomRect.x = startX;
+                    zoomRect.y = startY;
+                    zoomRect.width = 0;
+                    zoomRect.height = 0;
+                    zoomRect.visible = true;
                 }
             }
 
             onPositionChanged: mouse => {
                 if (!root.frozen || !pressed)
-                    return
-
+                    return;
                 if (root.panMode) {
-                    const plot = chart.plotArea
+                    const plot = chart.plotArea;
                     if (plot.width <= 0 || plot.height <= 0)
-                        return
-                    const xSpan = axisX.max - axisX.min
-                    const range = clampedXRange(
-                        axisX.min - ((mouse.x - lastX) / plot.width) * xSpan,
-                        axisX.max - ((mouse.x - lastX) / plot.width) * xSpan
-                    )
-                    axisX.min = range[0]
-                    axisX.max = range[1]
+                        return;
+                    const xSpan = axisX.max - axisX.min;
+                    const range = clampedXRange(axisX.min - ((mouse.x - lastX) / plot.width) * xSpan, axisX.max - ((mouse.x - lastX) / plot.width) * xSpan);
+                    axisX.min = range[0];
+                    axisX.max = range[1];
 
-                    root.fitYRange()
-                    lastX = mouse.x
+                    root.fitYRange();
+                    lastX = mouse.x;
                 } else if (zoomRect.visible) {
-                    zoomRect.x = Math.min(startX, mouse.x)
-                    zoomRect.y = Math.min(startY, mouse.y)
-                    zoomRect.width = Math.abs(mouse.x - startX)
-                    zoomRect.height = Math.abs(mouse.y - startY)
+                    zoomRect.x = Math.min(startX, mouse.x);
+                    zoomRect.y = Math.min(startY, mouse.y);
+                    zoomRect.width = Math.abs(mouse.x - startX);
+                    zoomRect.height = Math.abs(mouse.y - startY);
                 }
             }
 
             onReleased: {
                 if (!root.frozen || root.panMode || !zoomRect.visible)
-                    return
-                zoomRect.visible = false
+                    return;
+                zoomRect.visible = false;
                 if (zoomRect.width <= 10 || zoomRect.height <= 10)
-                    return
-
-                const plot = chart.plotArea
+                    return;
+                const plot = chart.plotArea;
                 if (plot.width <= 0 || plot.height <= 0)
-                    return
-                const left = Math.max(0, Math.min(1, (zoomRect.x - plot.x) / plot.width))
-                const right = Math.max(0, Math.min(1, (zoomRect.x + zoomRect.width - plot.x) / plot.width))
+                    return;
+                const left = Math.max(0, Math.min(1, (zoomRect.x - plot.x) / plot.width));
+                const right = Math.max(0, Math.min(1, (zoomRect.x + zoomRect.width - plot.x) / plot.width));
 
-                const oldXMin = axisX.min
-                const oldXSpan = axisX.max - axisX.min
-                let newMin = oldXMin + oldXSpan * left
-                let newMax = oldXMin + oldXSpan * right
+                const oldXMin = axisX.min;
+                const oldXSpan = axisX.max - axisX.min;
+                let newMin = oldXMin + oldXSpan * left;
+                let newMax = oldXMin + oldXSpan * right;
                 if (newMax - newMin < root.minimumXSpan) {
-                    const center = (newMax + newMin) / 2
-                    newMin = center - root.minimumXSpan / 2
-                    newMax = center + root.minimumXSpan / 2
+                    const center = (newMax + newMin) / 2;
+                    newMin = center - root.minimumXSpan / 2;
+                    newMax = center + root.minimumXSpan / 2;
                 }
-                const range = clampedXRange(newMin, newMax)
-                axisX.min = range[0]
-                axisX.max = range[1]
-                root.fitYRange()
+                const range = clampedXRange(newMin, newMax);
+                axisX.min = range[0];
+                axisX.max = range[1];
+                root.fitYRange();
             }
 
             onCanceled: zoomRect.visible = false
             onDoubleClicked: {
                 if (root.frozen)
-                    root.resetView()
+                    root.resetView();
             }
 
             onWheel: wheel => {
-                wheel.accepted = root.frozen
+                wheel.accepted = root.frozen;
                 if (!root.frozen)
-                    return
-                const plot = chart.plotArea
+                    return;
+                const plot = chart.plotArea;
                 if (plot.width <= 0 || plot.height <= 0)
-                    return
+                    return;
+                const factor = wheel.angleDelta.y > 0 ? 0.8 : 1.25;
+                const maxLimit = root.dataMaximum();
+                const oldXSpan = axisX.max - axisX.min;
+                const newXSpan = Math.max(root.minimumXSpan, Math.min(maxLimit, oldXSpan * factor));
+                const xRatio = Math.max(0, Math.min(1, (wheel.x - plot.x) / plot.width));
+                const xAtPointer = axisX.min + oldXSpan * xRatio;
+                const range = clampedXRange(xAtPointer - newXSpan * xRatio, xAtPointer + newXSpan * (1 - xRatio));
+                axisX.min = range[0];
+                axisX.max = range[1];
 
-                const factor = wheel.angleDelta.y > 0 ? 0.8 : 1.25
-                const maxLimit = root.dataMaximum()
-                const oldXSpan = axisX.max - axisX.min
-                const newXSpan = Math.max(root.minimumXSpan, Math.min(maxLimit, oldXSpan * factor))
-                const xRatio = Math.max(0, Math.min(1, (wheel.x - plot.x) / plot.width))
-                const xAtPointer = axisX.min + oldXSpan * xRatio
-                const range = clampedXRange(xAtPointer - newXSpan * xRatio, xAtPointer + newXSpan * (1 - xRatio))
-                axisX.min = range[0]
-                axisX.max = range[1]
-
-                root.fitYRange()
+                root.fitYRange();
             }
         }
     }

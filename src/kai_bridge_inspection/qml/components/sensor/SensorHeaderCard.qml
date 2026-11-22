@@ -12,12 +12,11 @@ Rectangle {
     property var sensorData: ({})
     property bool editing: false
 
-    signal editRequested()
-    signal settingsRequested()
-    signal historyRequested()
-    signal exportRequested()
-    signal deleteRequested()
-    signal cancelRequested()
+    signal editRequested
+    signal settingsRequested
+    signal historyRequested
+    signal deleteRequested
+    signal cancelRequested
     signal saveRequested(string name, string description)
 
     Layout.fillWidth: true
@@ -30,8 +29,8 @@ Rectangle {
 
     onEditingChanged: {
         if (editing) {
-            editNameField.text = sensorData.name || sensorName
-            editDescriptionField.text = sensorData.description || ""
+            editNameField.text = sensorData.name || sensorName;
+            editDescriptionField.text = sensorData.description || "";
         }
     }
 
@@ -106,7 +105,8 @@ Rectangle {
                 WinButton {
                     objectName: "sensorEditButton"
                     visible: !card.editing
-                    iconName: Icons.edit; text: I18n.t("common.edit", "Edit")
+                    iconName: Icons.edit
+                    text: I18n.t("common.edit", "Edit")
                     implicitHeight: 36
                     onClicked: card.editRequested()
                 }
@@ -114,7 +114,8 @@ Rectangle {
                 WinButton {
                     objectName: "sensorSettingsButton"
                     visible: !card.editing
-                    iconName: Icons.settings; text: I18n.t("sensorSettings.title", "Sensor settings")
+                    iconName: Icons.settings
+                    text: I18n.t("sensorSettings.title", "Sensor settings")
                     implicitHeight: 36
                     onClicked: card.settingsRequested()
                 }
@@ -122,24 +123,17 @@ Rectangle {
                 WinButton {
                     objectName: "sensorHistoryButton"
                     visible: !card.editing
-                    iconName: Icons.chart; text: I18n.t("common.history", "History")
+                    iconName: Icons.chart
+                    text: I18n.t("common.history", "History")
                     implicitHeight: 36
                     onClicked: card.historyRequested()
                 }
 
                 WinButton {
-                    objectName: "sensorExportButton"
-                    visible: !card.editing
-                    iconName: Icons.download; text: I18n.t("sensor.exportAllParameters", "Export All Parameters")
-                    isAccent: true
-                    implicitHeight: 36
-                    onClicked: card.exportRequested()
-                }
-
-                WinButton {
                     objectName: "sensorDeleteButton"
                     visible: card.editing
-                    iconName: Icons.trash; text: I18n.t("common.delete", "Delete")
+                    iconName: Icons.trash
+                    text: I18n.t("common.delete", "Delete")
                     isDanger: true
                     implicitHeight: 36
                     onClicked: card.deleteRequested()
@@ -148,7 +142,8 @@ Rectangle {
                 WinButton {
                     objectName: "sensorCancelButton"
                     visible: card.editing
-                    iconName: Icons.cancel; text: I18n.t("common.cancel", "Cancel")
+                    iconName: Icons.cancel
+                    text: I18n.t("common.cancel", "Cancel")
                     implicitHeight: 36
                     onClicked: card.cancelRequested()
                 }
@@ -156,7 +151,8 @@ Rectangle {
                 WinButton {
                     objectName: "sensorSaveButton"
                     visible: card.editing
-                    iconName: Icons.save; text: I18n.t("common.save", "Save")
+                    iconName: Icons.save
+                    text: I18n.t("common.save", "Save")
                     isAccent: true
                     implicitHeight: 36
                     enabled: editNameField.text.trim().length > 0

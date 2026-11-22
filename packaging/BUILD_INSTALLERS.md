@@ -32,3 +32,13 @@ Outputs in `release/` are a portable `.tar.gz`, a `.deb` when `dpkg-deb` is avai
 The installer does not install Node-RED, the MQTT broker, or the custom Sparkplug node. Deploy those operational components using `nodered/README.md`, then configure the desktop host, port, and the WebSocket paths for each sensor profile.
 
 Application databases and logs remain in the platform-specific user-data directory and are preserved during normal upgrades.
+
+## In-app updates
+
+Settings checks the latest stable GitHub Release on `petorikooru/SEAM`.
+Publish a numeric release tag such as `v5.3.0`, bump the application version,
+and attach the Inno Setup output `KAI_Bridge_Inspection_v5.3.0_Windows_x64_Setup.exe`
+as a release asset. GitHub's asset metadata must include the SHA-256 digest.
+After the user chooses to install, SEAM checks the downloaded size and digest
+before opening the installer. Inno Setup handles the installation. Linux and
+other installations use the GitHub Releases link for their package.

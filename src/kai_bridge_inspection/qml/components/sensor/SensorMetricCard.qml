@@ -15,7 +15,7 @@ Rectangle {
     property string iconText: ""
     property bool showAction: false
     property string actionTip: ""
-    signal actionRequested()
+    signal actionRequested
 
     Layout.fillWidth: true
     Layout.preferredHeight: 72

@@ -62,7 +62,7 @@ QtObject {
     readonly property color chartLabel: subText
 
     function applyTheme(name) {
-        const normalized = name === "light" || name === "kaiLight" ? "light" : "dark"
-        currentTheme = normalized
+        const normalized = name === "light" || name === "kaiLight" ? "light" : "dark";
+        currentTheme = normalized;
     }
 }

@@ -26,5 +26,10 @@ The skipped tests require PySide6/Qt runtime modules or a generated build mirror
 3. Confirm each configured `device_id` reaches only its dedicated WebSocket.
 4. Confirm unmatched devices appear in the Node-RED Debug sidebar.
 5. Register matching sensor mappings in the desktop.
-6. Verify per-sensor connection status, charts, indicators, GNSS, persistence, reconnection, and CSV export.
+6. Verify per-sensor connection status, charts, indicators, GNSS, persistence, reconnection, and history export. In a mixed NemoSense burst, confirm X/Y/Z and pitch/roll
+   remain visible, including when one channel sends over 1,000 sequential readings.
+   In History, drag a narrow range in Select mode, compare against the corresponding
+   stored rows, and verify that Reset returns to the overview. Export from History
+   to CSV, a single Excel workbook, and split Excel workbooks. Verify that the split
+   ZIP includes the same rows and timestamps with at most 200,000 readings per workbook.
 7. Deliberately route one device to another sensor endpoint and confirm the desktop rejects it.

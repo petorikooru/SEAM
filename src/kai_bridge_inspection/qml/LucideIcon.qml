@@ -14,8 +14,8 @@ Item {
     implicitHeight: size
 
     function _hex2(v) {
-        const s = Math.round(v * 255).toString(16)
-        return s.length < 2 ? "0" + s : s
+        const s = Math.round(v * 255).toString(16);
+        return s.length < 2 ? "0" + s : s;
     }
     readonly property string _hex: "#" + _hex2(color.r) + _hex2(color.g) + _hex2(color.b)
     readonly property string _markup: Icons.svg(icon)
@@ -29,9 +29,6 @@ Item {
         smooth: true
         opacity: root.color.a
         visible: root._markup.length > 0
-        source: root._markup.length === 0 ? "" :
-            "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
-                root._markup.replace(/currentColor/g, root._hex)
-                            .replace(/stroke-width="2"/, 'stroke-width="' + root.strokeWidth + '"'))
+        source: root._markup.length === 0 ? "" : "data:image/svg+xml;charset=utf-8," + encodeURIComponent(root._markup.replace(/currentColor/g, root._hex).replace(/stroke-width="2"/, 'stroke-width="' + root.strokeWidth + '"'))
     }
 }

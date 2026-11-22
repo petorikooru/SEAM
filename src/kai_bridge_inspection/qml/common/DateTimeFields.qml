@@ -64,8 +64,7 @@ RowLayout {
         property bool pressed
         width: 26
         radius: 5
-        color: !available ? Theme.controlDisabled :
-            pressed ? Theme.controlPressed : hovered ? Theme.controlHover : Theme.controlBg
+        color: !available ? Theme.controlDisabled : pressed ? Theme.controlPressed : hovered ? Theme.controlHover : Theme.controlBg
         border.color: Theme.border
 
         LucideIcon {
@@ -78,18 +77,16 @@ RowLayout {
 
     property date selectedDate: new Date()
     property string fieldName
-    signal edited()
+    signal edited
 
     function setDateTime(date) {
-        selectedDate = date
-        hours.value = date.getHours()
-        minutes.value = date.getMinutes()
+        selectedDate = date;
+        hours.value = date.getHours();
+        minutes.value = date.getMinutes();
     }
 
     function value() {
-        return Qt.formatDate(selectedDate, "yyyy-MM-dd") + " " +
-            String(hours.value).padStart(2, "0") + ":" +
-            String(minutes.value).padStart(2, "0") + ":00"
+        return Qt.formatDate(selectedDate, "yyyy-MM-dd") + " " + String(hours.value).padStart(2, "0") + ":" + String(minutes.value).padStart(2, "0") + ":00";
     }
 
     WinButton {
@@ -109,11 +106,15 @@ RowLayout {
             focus: true
             property bool jumpVisible: false
             onAboutToShow: {
-                jumpVisible = false
-                days.month = fields.selectedDate.getMonth()
-                days.year = fields.selectedDate.getFullYear()
+                jumpVisible = false;
+                days.month = fields.selectedDate.getMonth();
+                days.year = fields.selectedDate.getFullYear();
             }
-            background: Rectangle { color: Theme.dialog; radius: 10; border.color: Theme.border }
+            background: Rectangle {
+                color: Theme.dialog
+                radius: 10
+                border.color: Theme.border
+            }
             contentItem: ColumnLayout {
                 spacing: 6
                 RowLayout {
@@ -121,9 +122,9 @@ RowLayout {
                     WinButton {
                         text: I18n.t("common.previous", "Previous")
                         onClicked: {
-                            const month = new Date(days.year, days.month - 1, 1)
-                            days.year = month.getFullYear()
-                            days.month = month.getMonth()
+                            const month = new Date(days.year, days.month - 1, 1);
+                            days.year = month.getFullYear();
+                            days.month = month.getMonth();
                         }
                     }
                     WinButton {
@@ -131,17 +132,17 @@ RowLayout {
                         text: days.title
                         Accessible.name: I18n.t("sensor.chooseMonthYear", "Choose month and year")
                         onClicked: {
-                            monthPicker.currentIndex = days.month
-                            yearPicker.value = days.year
-                            calendar.jumpVisible = !calendar.jumpVisible
+                            monthPicker.currentIndex = days.month;
+                            yearPicker.value = days.year;
+                            calendar.jumpVisible = !calendar.jumpVisible;
                         }
                     }
                     WinButton {
                         text: I18n.t("common.next", "Next")
                         onClicked: {
-                            const month = new Date(days.year, days.month + 1, 1)
-                            days.year = month.getFullYear()
-                            days.month = month.getMonth()
+                            const month = new Date(days.year, days.month + 1, 1);
+                            days.year = month.getFullYear();
+                            days.month = month.getMonth();
                         }
                     }
                 }
@@ -151,7 +152,9 @@ RowLayout {
                     WinComboBox {
                         id: monthPicker
                         Layout.fillWidth: true
-                        model: Array.from({length: 12}, (_, i) => days.locale.standaloneMonthName(i))
+                        model: Array.from({
+                            length: 12
+                        }, (_, i) => days.locale.standaloneMonthName(i))
                         Accessible.name: I18n.t("sensor.month", "Month")
                         onActivated: days.month = currentIndex
                     }
@@ -185,29 +188,26 @@ RowLayout {
                     delegate: Button {
                         id: dayButton
                         required property var model
-                        readonly property bool selected: enabled &&
-                            Qt.formatDate(model.date, "yyyy-MM-dd") === dateButton.text
+                        readonly property bool selected: enabled && Qt.formatDate(model.date, "yyyy-MM-dd") === dateButton.text
                         text: String(model.day)
                         enabled: model.month === days.month
                         padding: 0
                         contentItem: Text {
                             text: dayButton.text
-                            color: dayButton.selected ? Theme.accentText :
-                                dayButton.enabled ? Theme.text : Theme.mutedText
+                            color: dayButton.selected ? Theme.accentText : dayButton.enabled ? Theme.text : Theme.mutedText
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
                         background: Rectangle {
                             radius: 6
-                            color: dayButton.selected ? Theme.accent :
-                                dayButton.hovered ? Theme.controlHover : Theme.controlBg
+                            color: dayButton.selected ? Theme.accent : dayButton.hovered ? Theme.controlHover : Theme.controlBg
                             border.color: dayButton.activeFocus ? Theme.accent : Theme.border
                         }
                         Accessible.name: Qt.formatDate(model.date, Qt.locale().dateFormat(Locale.LongFormat))
                         onClicked: {
-                            fields.selectedDate = model.date
-                            calendar.close()
-                            fields.edited()
+                            fields.selectedDate = model.date;
+                            calendar.close();
+                            fields.edited();
                         }
                     }
                 }
@@ -216,7 +216,9 @@ RowLayout {
     }
     ColumnLayout {
         spacing: 4
-        FieldLabel { labelText: I18n.t("sensor.hour", "Hour") }
+        FieldLabel {
+            labelText: I18n.t("sensor.hour", "Hour")
+        }
         DateTimeNumber {
             id: hours
             from: 0
@@ -228,7 +230,9 @@ RowLayout {
     }
     ColumnLayout {
         spacing: 4
-        FieldLabel { labelText: I18n.t("sensor.minute", "Minute") }
+        FieldLabel {
+            labelText: I18n.t("sensor.minute", "Minute")
+        }
         DateTimeNumber {
             id: minutes
             from: 0

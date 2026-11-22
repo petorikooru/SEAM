@@ -19,12 +19,29 @@ Popup {
     transformOrigin: Popup.Center
     enter: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 210; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.97
+                to: 1
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
         }
     }
     exit: Transition {
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 }
+        NumberAnimation {
+            property: "opacity"
+            from: 1
+            to: 0
+            duration: 120
+        }
     }
     focus: true
 
@@ -53,9 +70,21 @@ Popup {
 
             Repeater {
                 model: [
-                    {profile: "nemosense", name: "NemoSense", photo: "../assets/sensors/nemosense.png"},
-                    {profile: "beandevice_accelerometer", name: "BeanDevice", photo: "../assets/sensors/beandevice.png"},
-                    {profile: "custom", name: I18n.t("sensorStreams.custom", "Custom"), photo: ""}
+                    {
+                        profile: "nemosense",
+                        name: "NemoSense",
+                        photo: "../assets/sensors/nemosense.png"
+                    },
+                    {
+                        profile: "beandevice_accelerometer",
+                        name: "BeanDevice",
+                        photo: "../assets/sensors/beandevice.png"
+                    },
+                    {
+                        profile: "custom",
+                        name: I18n.t("sensorStreams.custom", "Custom"),
+                        photo: ""
+                    }
                 ]
 
                 Button {
