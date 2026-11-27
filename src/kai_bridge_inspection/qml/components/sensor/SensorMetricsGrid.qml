@@ -20,8 +20,6 @@ GridLayout {
     readonly property string signalState: signalLabel.trim().toLowerCase()
     readonly property color signalColor: ["lost", "bad", "down", "offline"].includes(signalState) ? Theme.danger : ["excellent", "good"].includes(signalState) ? Theme.success : ["ok", "fair", "weak"].includes(signalState) ? Theme.warning : Theme.subText
 
-    signal batteryHistoryRequested
-
     Layout.fillWidth: true
     columns: width > 1150 ? 4 : (width > 650 ? 2 : 1)
     columnSpacing: 12
@@ -36,9 +34,6 @@ GridLayout {
         labelText: I18n.t("sensor.battery", "Battery")
         valueText: grid.battery
         iconText: Icons.battery
-        showAction: true
-        actionTip: I18n.t("sensor.batteryGraph", "Battery graph")
-        onActionRequested: grid.batteryHistoryRequested()
     }
     SensorMetricCard {
         labelText: I18n.t("sensor.sampleRate", "Sample Rate")

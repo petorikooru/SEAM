@@ -17,7 +17,7 @@ Popup {
     modal: true
     dim: true
     focus: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: routeRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
     Overlay.modal: Rectangle {
         color: "#B8000000"
@@ -30,11 +30,31 @@ Popup {
     property var sensorSnapshot: ({})
     property bool compact: width < 860
 
+    property var appBackend: typeof backend !== "undefined" ? backend : null
+    property int routeRequest: 0
+
+    function saveSensor(deviceId, streams) {
+        if (appBackend && appBackend.updateProfileSensor(
+                sensorName, deviceId, streamForm.profile, streams, mapLat, mapLon, streamForm.acquisition)) {
+            settingsApplied();
+            close();
+        }
+    }
+
     signal settingsApplied
 
     Connections {
-        target: typeof backend !== "undefined" ? backend : null
+        target: dialog.appBackend
         enabled: dialog.opened
+        function onBeanAirRouteReady(request, deviceId, path, error) {
+            if (request !== dialog.routeRequest)
+                return;
+            dialog.routeRequest = 0;
+            if (error)
+                saveError.text = error;
+            else
+                dialog.saveSensor(deviceId, streamForm.values(path));
+        }
         function onNotificationRaised(title, message) {
             if (title === "Sensor settings error")
                 saveError.text = message;
@@ -91,6 +111,7 @@ Popup {
         saveError.text = "";
         sensorSnapshot = typeof backend !== "undefined" ? (backend.getSensorData(sensorName, false) || ({})) : ({});
         deviceIdField.text = sensorSnapshot.device_id || "";
+        streamForm.automaticRequested = false;
         streamForm.load(sensorSnapshot.profile || "nemosense", sensorSnapshot.streams || [], sensorSnapshot.acquisition || "");
         mapLat = Number(sensorSnapshot.gnss_lat || sensorSnapshot.GNSS_LAT || 0);
         mapLon = Number(sensorSnapshot.gnss_lon || sensorSnapshot.GNSS_LON || 0);
@@ -195,6 +216,7 @@ Popup {
                 isQuiet: true
                 Layout.preferredWidth: 38
                 Layout.preferredHeight: 38
+                enabled: !dialog.routeRequest
                 onClicked: dialog.close()
             }
         }
@@ -218,6 +240,7 @@ Popup {
         }
 
         ScrollView {
+            enabled: !dialog.routeRequest
             visible: dialog.deviceTab
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -440,6 +463,7 @@ Popup {
         }
 
         ScrollView {
+            enabled: !dialog.routeRequest
             visible: !dialog.deviceTab
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -561,6 +585,7 @@ Popup {
                                     Layout.fillWidth: true
                                     profiles: typeof backend !== "undefined" && backend ? backend.sensorProfiles() : ({})
                                     deviceId: deviceIdField.text
+                                    originalDeviceId: dialog.sensorSnapshot.device_id || ""
                                 }
                             }
                         }
@@ -896,21 +921,21 @@ Popup {
             WinButton {
                 text: I18n.t("common.cancel", "Cancel")
                 Layout.preferredWidth: 94
+                enabled: !dialog.routeRequest
                 onClicked: dialog.close()
             }
             WinButton {
                 iconName: Icons.save
-                text: I18n.t("sensorSettings.apply", "Apply settings")
+                text: dialog.routeRequest ? I18n.t("sensorStreams.creatingRoute", "Creating route…") : I18n.t("sensorSettings.apply", "Apply settings")
                 isAccent: true
                 Layout.preferredWidth: 142
-                enabled: deviceIdField.text.trim().length > 0
+                enabled: !!dialog.appBackend && !dialog.routeRequest && deviceIdField.text.trim().length > 0
                 onClicked: {
                     saveError.text = "";
-                    const success = typeof backend !== "undefined" ? backend.updateProfileSensor(sensorName, deviceIdField.text.trim(), streamForm.profile, streamForm.values(), dialog.mapLat, dialog.mapLon, streamForm.acquisition) : false;
-                    if (success) {
-                        dialog.settingsApplied();
-                        dialog.close();
-                    }
+                    if (streamForm.provisionRoute)
+                        dialog.routeRequest = dialog.appBackend.provisionBeanAirRoute(deviceIdField.text, sensorName, true, streamForm.profile, streamForm.values());
+                    else
+                        dialog.saveSensor(deviceIdField.text.trim(), streamForm.values());
                 }
             }
         }

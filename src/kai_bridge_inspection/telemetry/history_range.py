@@ -1,6 +1,7 @@
 """Estimate when the NemoSense measurement clock differs from host time."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 _NANOSECONDS_PER_MILLISECOND = 1_000_000
 _CLOCK_SKEW_THRESHOLD_MS = 60_000
@@ -21,3 +22,10 @@ def nemosense_clock_offset_ms(clock_samples: Iterable[tuple[int, int]]) -> int:
     received, measured = newest
     offset_ms = (received - measured) // _NANOSECONDS_PER_MILLISECOND
     return offset_ms if abs(offset_ms) >= _CLOCK_SKEW_THRESHOLD_MS else 0
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryPreview:
+    points: list[tuple[int, float]]
+    gaps: list[tuple[int, int]]
+    clock_sample: tuple[int, int]

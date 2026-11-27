@@ -39,6 +39,7 @@ class TelemetryBatchWriter:
         flush_interval_seconds: float = 0.5,
         drop_policy: DropPolicy = DropPolicy.DROP_NEWEST,
         on_batch_written: Callable[[Sequence[TelemetryPoint]], None] | None = None,
+        on_write_error: Callable[[str], None] | None = None,
     ) -> None:
         self._repository = repository
         self._queue: queue.Queue[Sequence[TelemetryPoint] | object] = queue.Queue(
@@ -48,6 +49,7 @@ class TelemetryBatchWriter:
         self._flush_interval_seconds = max(0.05, flush_interval_seconds)
         self._drop_policy = drop_policy
         self._on_batch_written = on_batch_written
+        self._on_write_error = on_write_error
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run, name="TelemetryDbWriter", daemon=True)
         self._lock = threading.Lock()
@@ -163,5 +165,8 @@ class TelemetryBatchWriter:
                 self._on_batch_written(tuple(pending))
         except Exception:
             with self._lock:
+                notify = self._healthy
                 self._failures += 1
                 self._healthy = False
+            if notify and self._on_write_error is not None:
+                self._on_write_error("Telemetry storage failed. Check the InfluxDB connection and bucket settings.")

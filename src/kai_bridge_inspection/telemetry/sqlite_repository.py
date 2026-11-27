@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 from threading import Event
@@ -15,25 +16,46 @@ from typing import Final
 
 from kai_bridge_inspection.domain.errors import TelemetryStorageError
 from kai_bridge_inspection.domain.models import HistoricalQuery, TelemetryPage, TelemetryPoint
+from kai_bridge_inspection.telemetry.history_range import HistoryPreview
 
 _SCHEMA_VERSION: Final[int] = 1
 _MAX_QUERY_LIMIT: Final[int] = 50_000
 
 
+def _decode_tag_items(raw: str) -> tuple[tuple[str, str], ...]:
+    try:
+        tags = json.loads(raw)
+    except json.JSONDecodeError:
+        return ()
+    if not isinstance(tags, dict):
+        return ()
+    return tuple((str(key), str(value)) for key, value in tags.items())
+
+
+_cached_tag_items = lru_cache(maxsize=512)(_decode_tag_items)
+
+
 class SQLiteTelemetryRepository:
     """Thread-safe-by-construction repository using one connection per operation."""
 
-    def __init__(self, database_path: Path) -> None:
+    def __init__(self, database_path: Path, *, read_only: bool = False) -> None:
         self.database_path = database_path
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.migrate()
+        self._read_only = read_only
+        if not read_only:
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
+            self.migrate()
 
     @contextmanager
     def _connection(self, timeout: float = 15.0) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.database_path, timeout=timeout)
+        if self._read_only:
+            connection = sqlite3.connect(
+                self.database_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout,
+            )
+        else:
+            connection = sqlite3.connect(self.database_path, timeout=timeout)
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = NORMAL")
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA synchronous = NORMAL")
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 15000")
         try:
@@ -166,6 +188,44 @@ class SQLiteTelemetryRepository:
             points = self._downsample(points, max_points)
         return TelemetryPage(points=tuple(points), total_count=total, limit=limit, offset=offset)
 
+    def validate_history_archive(self) -> None:
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    "SELECT device_id, metric_name, timestamp_ns, received_timestamp_ns "
+                    "FROM telemetry_points INDEXED BY idx_telemetry_device_metric_time LIMIT 0"
+                )
+        except sqlite3.Error:
+            raise TelemetryStorageError("Choose a readable SEAM SQLite telemetry archive with its indexes.") from None
+
+    def read_history_selection_group(
+        self, query: HistoricalQuery, metrics: Sequence[str], cancel: Event | None = None,
+    ) -> dict[str, list[tuple[int, float]] | None]:
+        result = {}
+        for metric in metrics:
+            points = self.read_history_selection(replace(query, metric_name=metric), cancel)
+            result[metric] = points if len(points) <= query.max_points else None
+        return result
+
+    def sample_history_group(
+        self, query: HistoricalQuery, metrics: Sequence[str],
+        outage_thresholds: Mapping[str, float], cancel: Event | None = None,
+        progress: Callable[[int], None] | None = None,
+    ) -> dict[str, HistoryPreview]:
+        result = {}
+        for index, metric in enumerate(metrics):
+            gaps: list[tuple[int, int]] = []
+            points = self.sample_history(
+                replace(query, metric_name=metric), cancel,
+                gaps=gaps, outage_threshold_seconds=outage_thresholds.get(metric, 0),
+            )
+            if points:
+                # The archive clock is checked separately with the same index.
+                result[metric] = HistoryPreview(points, gaps, (0, 0))
+            if progress is not None:
+                progress((index + 1) * 100 // len(metrics))
+        return result
+
     def read_history_selection(
         self, query: HistoricalQuery, cancel: Event | None = None,
     ) -> list[tuple[int, float]]:
@@ -270,7 +330,7 @@ class SQLiteTelemetryRepository:
                         left = after[0]
             return points
 
-    def iter_points(self, query: HistoricalQuery) -> Iterator[TelemetryPoint]:
+    def iter_points(self, query: HistoricalQuery) -> Generator[TelemetryPoint, None, None]:
         where, parameters = self._query_filters(query)
         try:
             with self._connection() as connection:
@@ -387,7 +447,7 @@ class SQLiteTelemetryRepository:
         """
         with self._connection() as connection:
             connection.execute("BEGIN")
-            points = []
+            points: list[TelemetryPoint] = []
             for metric in self._device_metrics(connection, device_id):
                 remaining = bounded_limit - len(points)
                 rows = connection.execute(sql, (device_id, metric, device_id, metric, remaining))
@@ -533,12 +593,8 @@ class SQLiteTelemetryRepository:
             value = bytes(row["bytes_value"])
         else:
             value = None
-        try:
-            tags = json.loads(str(row["tags_json"]))
-            if not isinstance(tags, dict):
-                tags = {}
-        except json.JSONDecodeError:
-            tags = {}
+        raw_tags = str(row["tags_json"])
+        tags = _cached_tag_items(raw_tags) if len(raw_tags) <= 4096 else _decode_tag_items(raw_tags)
         return TelemetryPoint(
             timestamp_ns=int(row["timestamp_ns"]),
             received_timestamp_ns=int(row["received_timestamp_ns"]),
@@ -547,7 +603,7 @@ class SQLiteTelemetryRepository:
             value=value if isinstance(value, (float, int, str, bool, bytes)) or value is None else None,
             unit=str(row["unit"]) if row["unit"] is not None else None,
             quality=str(row["quality"]) if row["quality"] is not None else None,
-            tags={str(key): str(item) for key, item in tags.items()},
+            tags=dict(tags),
             mqtt_topic=str(row["mqtt_topic"]),
             mqtt_qos=int(row["mqtt_qos"]),
             mqtt_retain=bool(row["mqtt_retain"]),

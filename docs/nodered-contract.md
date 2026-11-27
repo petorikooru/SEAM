@@ -73,6 +73,9 @@ Every message must be a JSON object, or an array of objects, using `schema: "kai
 }
 ```
 
+For a Custom or BeanDevice auxiliary route, SEAM uses its configured unit
+when the telemetry omits a unit. A unit supplied by Node-RED takes precedence.
+
 ## Validation
 
 - Maximum message size: 4 MiB.

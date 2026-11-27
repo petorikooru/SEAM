@@ -65,6 +65,11 @@ class ApplicationPaths:
             environment_override=environment_override,
         )
 
+    @property
+    def influx_config(self) -> Path:
+        directory = self.data_dir if self.environment_override else self.data_dir_config.parent
+        return directory / "influx-connection.json"
+
     def save_requested_data_dir(self, requested_dir: Path) -> Path:
         """Persist a directory change for the next clean application startup."""
         target = requested_dir.expanduser().resolve()
@@ -75,10 +80,10 @@ class ApplicationPaths:
     @staticmethod
     def _platform_default_data_dir() -> Path:
         if sys.platform == "win32":
-            return Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / APP_DIR_NAME
+            return Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / APP_DIR_NAME
         if sys.platform == "darwin":
             return Path.home() / "Library" / "Application Support" / APP_DIR_NAME
-        return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "kai-bridge-inspection"
+        return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "kai-bridge-inspection"
 
     @classmethod
     def _load_requested_data_dir(

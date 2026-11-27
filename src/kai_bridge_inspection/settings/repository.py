@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,11 +21,16 @@ from kai_bridge_inspection.domain.models import (
     SensorRecord,
 )
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9 ._():-]{1,128}$")
 _TELEMETRY_ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,192}$")
 _WEBSOCKET_ENDPOINT_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,255}$")
 
+
+_PORTABLE_SENSOR_FIELDS = (
+    "name", "description", "location_name", "device_id", "device_type", "sample_rate", "trigger_mode",
+    "latitude", "longitude", "profile",
+)
 
 SENSOR_PROFILES = {
     "nemosense": ("Dewesoft Nemosense", ("",)),
@@ -196,6 +201,14 @@ class SettingsRepository:
                     )"""
                 )
                 connection.execute("PRAGMA user_version = 4")
+                connection.commit()
+
+            if version < 5:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "ALTER TABLE sensor_metric_endpoints ADD COLUMN unit TEXT NOT NULL DEFAULT ''"
+                )
+                connection.execute("PRAGMA user_version = 5")
 
     def get_setting(self, key: str, default: str = "") -> str:
         with self._connection() as connection:
@@ -368,9 +381,12 @@ class SettingsRepository:
             return None
         return LocationRecord(str(row["name"]), str(row["description"]), float(row["latitude"]), float(row["longitude"]))
 
-    def save_location(self, record: LocationRecord, old_name: str | None = None) -> None:
+    def save_location(
+        self, record: LocationRecord, old_name: str | None = None, *,
+        transaction: sqlite3.Connection | None = None,
+    ) -> None:
         self._validate_identifier(record.name, "location name")
-        with self._connection() as connection:
+        with (nullcontext(transaction) if transaction is not None else self._connection()) as connection:
             if old_name and old_name != record.name:
                 connection.execute(
                     "UPDATE locations SET name = ?, description = ?, latitude = ?, longitude = ? WHERE name = ?",
@@ -405,7 +421,9 @@ class SettingsRepository:
 
     def save_sensor(
         self, record: SensorRecord, old_name: str | None = None, *,
-        profile: str | None = None, routes: dict[str, str] | None = None, create_only: bool = False,
+        profile: str | None = None, routes: dict[str, str] | None = None,
+        units: dict[str, str] | None = None, create_only: bool = False,
+        transaction: sqlite3.Connection | None = None,
     ) -> bool:
         self._validate_identifier(record.name, "sensor name")
         if record.device_id and not _TELEMETRY_ID_RE.fullmatch(record.device_id.strip()):
@@ -414,8 +432,9 @@ class SettingsRepository:
             )
         if not self.is_valid_topic_filter(record.mqtt_topic):
             raise ConfigurationError(f"invalid MQTT topic filter: {record.mqtt_topic!r}")
-        with self._connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with (nullcontext(transaction) if transaction is not None else self._connection()) as connection:
+            if transaction is None:
+                connection.execute("BEGIN IMMEDIATE")
             current = connection.execute(
                 "SELECT profile, device_id FROM sensors WHERE name = ?", (old_name or record.name,)
             ).fetchone()
@@ -443,6 +462,10 @@ class SettingsRepository:
                 if owner is not None:
                     raise ConfigurationError(f"Device ID is already assigned to sensor {owner[0]!r}")
             normalized = self._validate_routes(connection, old_name or record.name, profile, routes, acquisition)
+            if units is None:
+                units = self._read_metric_units(connection, old_name or record.name)
+            if any(len(unit) > 64 or any(ord(char) < 32 for char in unit) for unit in units.values()):
+                raise ConfigurationError("Use at most 64 characters and no control characters for a metric unit.")
             endpoint = normalized.get("", "")
             if old_name and old_name != record.name:
                 clash = connection.execute("SELECT 1 FROM sensors WHERE name = ?", (record.name,)).fetchone()
@@ -479,10 +502,47 @@ class SettingsRepository:
                 )
             connection.execute("DELETE FROM sensor_metric_endpoints WHERE sensor_name = ?", (record.name,))
             connection.executemany(
-                "INSERT INTO sensor_metric_endpoints(sensor_name, metric_name, endpoint) VALUES (?, ?, ?)",
-                [(record.name, metric, path) for metric, path in normalized.items() if metric],
+                "INSERT INTO sensor_metric_endpoints(sensor_name, metric_name, endpoint, unit) VALUES (?, ?, ?, ?)",
+                [(record.name, metric, path, units.get(metric, "")) for metric, path in normalized.items() if metric],
             )
             return True
+
+    def import_configuration(
+        self, preferences: dict[str, str], locations: list[LocationRecord],
+        sensors: list[tuple[SensorRecord, dict[str, str], dict[str, str]]],
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for location in locations:
+                row = connection.execute("SELECT * FROM locations WHERE name = ?", (location.name,)).fetchone()
+                if row is None:
+                    self.save_location(location, transaction=connection)
+                elif (row["description"], row["latitude"], row["longitude"]) != (
+                    location.description, location.latitude, location.longitude,
+                ):
+                    raise ConfigurationError(f"Location already exists with different details: {location.name!r}")
+            for sensor, routes, units in sensors:
+                existing = connection.execute("SELECT * FROM sensors WHERE name = ?", (sensor.name,)).fetchone()
+                if existing is not None:
+                    stored = self._sensor_from_row(existing)
+                    stored_routes = self._read_metric_endpoints(connection, sensor.name)
+                    if stored.websocket_endpoint:
+                        stored_routes[""] = stored.websocket_endpoint
+                    if (
+                        all(getattr(stored, key) == getattr(sensor, key) for key in _PORTABLE_SENSOR_FIELDS)
+                        and stored_routes == routes and self._read_metric_units(connection, sensor.name) == units
+                    ):
+                        continue
+                    raise ConfigurationError(f"Sensor already exists with different details: {sensor.name!r}")
+                self.save_sensor(
+                    sensor, profile=sensor.profile, routes=routes, units=units,
+                    create_only=True, transaction=connection,
+                )
+            connection.executemany(
+                "INSERT INTO settings(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                preferences.items(),
+            )
 
     def delete_sensor(self, name: str) -> None:
         with self._connection() as connection:
@@ -546,6 +606,23 @@ class SettingsRepository:
             (name,),
         ).fetchall())
 
+    @staticmethod
+    def _read_metric_units(connection: sqlite3.Connection, name: str) -> dict[str, str]:
+        return dict(connection.execute(
+            "SELECT metric_name, unit FROM sensor_metric_endpoints WHERE sensor_name = ? AND unit <> ''",
+            (name,),
+        ).fetchall())
+
+    def get_sensor_metric_units(self, name: str) -> dict[str, str]:
+        with self._connection() as connection:
+            return self._read_metric_units(connection, name)
+
+    def list_node_red_metric_units(self) -> dict[str, str]:
+        with self._connection() as connection:
+            return dict(connection.execute(
+                "SELECT endpoint, unit FROM sensor_metric_endpoints WHERE unit <> ''"
+            ).fetchall())
+
     def get_sensor_streams(self, sensor: SensorRecord) -> dict[str, str]:
         if sensor.profile == "nemosense":
             return {"": sensor.websocket_endpoint}
@@ -554,6 +631,12 @@ class SettingsRepository:
         if sensor_acquisition_mode(sensor.profile, sensor.trigger_mode) == "streaming":
             return {"": sensor.websocket_endpoint, **routes}
         return routes
+
+    def validate_sensor_routes(
+        self, name: str, profile: str, routes: dict[str, str], acquisition: str
+    ) -> None:
+        with self._connection() as connection:
+            self._validate_routes(connection, name, profile, routes, acquisition)
 
     def _validate_routes(
         self, connection: sqlite3.Connection, name: str, profile: str, routes: dict[str, str], acquisition: str

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import "../../"
 import "../../common"
@@ -13,9 +12,6 @@ Rectangle {
     property color valueColor: Theme.text
     property color iconColor: Theme.accent
     property string iconText: ""
-    property bool showAction: false
-    property string actionTip: ""
-    signal actionRequested
 
     Layout.fillWidth: true
     Layout.preferredHeight: 72
@@ -62,17 +58,6 @@ Rectangle {
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideLeft
             Layout.maximumWidth: 150
-        }
-
-        IconButton {
-            visible: card.showAction
-            buttonSize: 30
-            iconPixelSize: Theme.iconSizeSmall
-            iconText: Icons.chart
-            iconColor: Theme.accent
-            normalColor: "transparent"
-            tip: card.actionTip
-            onClicked: card.actionRequested()
         }
     }
 }

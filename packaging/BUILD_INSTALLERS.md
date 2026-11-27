@@ -17,6 +17,11 @@ Outputs in `release/`:
 - `KAI_Bridge_Inspection_v5.2.0_Windows_x64_Setup.exe`
 - `KAI_Bridge_Inspection_v5.2.0_Windows_x64_Portable.zip`
 
+On a fresh Windows install, **Create a desktop shortcut** is selected by
+default. The shortcut opens KAI Bridge Inspection and uses the app's bundled
+icon. You can clear the checkbox during setup. For the portable ZIP, extract
+it to its final folder, then create a shortcut to `KAI Bridge Inspection.exe`.
+
 ## Linux x86_64
 
 Requirements: a recent Linux distribution, Python 3.12, `dpkg-deb` for `.deb`, and optionally `appimagetool`.
@@ -27,11 +32,15 @@ Requirements: a recent Linux distribution, Python 3.12, `dpkg-deb` for `.deb`, a
 
 Outputs in `release/` are a portable `.tar.gz`, a `.deb` when `dpkg-deb` is available, and an AppImage when `appimagetool` is available.
 
+The `.deb` installs **KAI Bridge Inspection** with its icon in the applications
+menu. If your desktop environment supports desktop launchers, you can add
+that menu entry to your desktop.
+
 ## Deployment boundary
 
 The installer does not install Node-RED, the MQTT broker, or the custom Sparkplug node. Deploy those operational components using `nodered/README.md`, then configure the desktop host, port, and the WebSocket paths for each sensor profile.
 
-Application databases and logs remain in the platform-specific user-data directory and are preserved during normal upgrades.
+Provide an InfluxDB 2.x telemetry bucket and configure the connection in SEAM as described in [telemetry storage](../docs/telemetry-storage.md). Local settings, legacy data files, and logs remain in the user-data directory.
 
 ## In-app updates
 

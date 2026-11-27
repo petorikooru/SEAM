@@ -10,17 +10,21 @@ import "../components"
 Page {
     id: page
 
+    readonly property var daemonApi: typeof daemonController !== "undefined" ? daemonController : null
     property var appBackend: typeof backend !== "undefined" ? backend : null
-    property bool isConfiguring: webView.url.toString() === "" || configPanel.visible
+    property bool isConfiguring: !editorOpen || configPanel.visible
     property bool loading: false
-    property string loadState: webView.url.toString() === "" ? I18n.t("common.notConnected", "Not connected") : I18n.t("common.ready", "Ready")
+    property string loadState: !editorOpen ? I18n.t("common.notConnected", "Not connected") : I18n.t("common.ready", "Ready")
     property string lastError: ""
     property string connectedEndpoint: ""
     property bool checking: false
     property bool connecting: false
+    property bool fileDialogBusy: false
+    property bool editorDisconnected: false
+    readonly property bool editorOpen: !editorDisconnected && webView.url.toString() !== ""
 
     Connections {
-        target: typeof daemonController !== "undefined" ? daemonController : null
+        target: page.daemonApi
         function onNodeRedReady(endpoint, error) {
             if (!page.connecting)
                 return;
@@ -30,11 +34,36 @@ Page {
                 page.lastError = error;
                 return;
             }
+            page.editorDisconnected = false;
+            page.daemonApi.startCollection();
             if (webView.url.toString() === endpoint.toString())
                 webView.reload();
             else
                 webView.url = endpoint;
             configPanel.visible = false;
+        }
+    }
+
+    Connections {
+        target: webView.profile
+        function onDownloadRequested(request) {
+            if (request.view !== webView)
+                return;
+            if (!page.appBackend || page.fileDialogBusy) {
+                request.cancel();
+                return;
+            }
+
+            page.fileDialogBusy = true;
+            const destination = page.appBackend.chooseNodeRedDownload(request.suggestedFileName);
+            page.fileDialogBusy = false;
+            if (!destination.name) {
+                request.cancel();
+                return;
+            }
+            request.downloadDirectory = destination.directory;
+            request.downloadFileName = destination.name;
+            request.accept();
         }
     }
 
@@ -74,6 +103,19 @@ Page {
         return value.trim().replace(/\/$/, "");
     }
 
+    function disconnectNodeRed() {
+        connecting = false;
+        editorDisconnected = true;
+        connectedEndpoint = "";
+        loading = false;
+        lastError = "";
+        loadState = I18n.t("common.notConnected", "Not connected");
+        daemonApi.stopDaemon();
+        webView.stop();
+        webView.url = "about:blank";
+        configPanel.visible = true;
+    }
+
     function connectToNodeRed() {
         if (connecting)
             return;
@@ -92,7 +134,7 @@ Page {
         loadState = I18n.t("common.connecting", "Connecting");
         connectedEndpoint = "";
         connecting = true;
-        daemonController.connectNodeRed(address, port);
+        daemonApi.connectNodeRed(address, port);
     }
 
     Component.onCompleted: {
@@ -123,7 +165,7 @@ Page {
             StatusPill {
                 text: page.loading ? I18n.t("common.loading", "Loading") : page.loadState
                 iconText: page.loading ? Icons.sync : Icons.nodeRed
-                accentColor: page.lastError.length > 0 ? Theme.danger : page.loading ? Theme.warning : webView.url.toString() !== "" ? Theme.success : Theme.mutedText
+                accentColor: page.lastError.length > 0 ? Theme.danger : page.loading ? Theme.warning : page.editorOpen ? Theme.success : Theme.mutedText
             }
         }
 
@@ -157,7 +199,7 @@ Page {
                     Layout.fillWidth: true
                     spacing: 1
                     Text {
-                        text: webView.url.toString() !== "" ? webView.url.toString() : I18n.t("nodeRed.noEndpoint", "No Node-RED endpoint configured")
+                        text: page.editorOpen ? webView.url.toString() : I18n.t("nodeRed.noEndpoint", "No Node-RED endpoint configured")
                         color: Theme.text
                         font.pixelSize: 13
                         font.bold: true
@@ -176,8 +218,14 @@ Page {
                 ToolbarButton {
                     iconName: Icons.refresh
                     text: I18n.t("nodeRed.reload", "Reload")
-                    enabled: webView.url.toString() !== ""
+                    enabled: page.editorOpen
                     onClicked: webView.reload()
+                }
+                ToolbarButton {
+                    iconName: Icons.plug
+                    text: I18n.t("nodeRed.disconnect", "Disconnect")
+                    enabled: page.daemonApi && (page.connecting || page.editorOpen || page.daemonApi.collectionEnabled)
+                    onClicked: page.disconnectNodeRed()
                 }
                 ToolbarButton {
                     iconName: Icons.settings
@@ -199,9 +247,31 @@ Page {
             WebEngineView {
                 id: webView
                 anchors.fill: parent
-                visible: url.toString() !== ""
+                visible: page.editorOpen
+
+                onFileDialogRequested: function (request) {
+                    if (!page.appBackend)
+                        return;
+                    request.accepted = true;
+                    if (page.fileDialogBusy) {
+                        request.dialogReject();
+                        return;
+                    }
+                    const mode = request.mode === FileDialogRequest.FileModeOpenMultiple ? "multiple"
+                        : request.mode === FileDialogRequest.FileModeUploadFolder ? "folder"
+                        : request.mode === FileDialogRequest.FileModeSave ? "save" : "open";
+                    page.fileDialogBusy = true;
+                    const paths = page.appBackend.chooseNodeRedUpload(mode);
+                    page.fileDialogBusy = false;
+                    if (paths.length)
+                        request.dialogAccept(paths);
+                    else
+                        request.dialogReject();
+                }
 
                 onLoadingChanged: function (loadRequest) {
+                    if (page.editorDisconnected || loadRequest.url.toString() === "about:blank")
+                        return;
                     page.loading = loadRequest.status === WebEngineView.LoadStartedStatus;
                     if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                         page.loadState = I18n.t("common.connected", "Connected");
@@ -218,7 +288,7 @@ Page {
 
             ColumnLayout {
                 anchors.centerIn: parent
-                visible: webView.url.toString() === "" && !configPanel.visible
+                visible: !page.editorOpen && !configPanel.visible
                 spacing: 12
                 LucideIcon {
                     icon: Icons.nodeRed
@@ -248,7 +318,7 @@ Page {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: Math.min(390, parent.width)
-                visible: webView.url.toString() === ""
+                visible: !page.editorOpen
                 color: Theme.dialog
                 border.color: Theme.borderLight
 
@@ -273,7 +343,7 @@ Page {
                             Layout.fillWidth: true
                         }
                         WinButton {
-                            visible: webView.url.toString() !== ""
+                            visible: page.editorOpen
                             iconName: Icons.cancel
                             Accessible.name: I18n.t("common.close", "Close")
                             isQuiet: true

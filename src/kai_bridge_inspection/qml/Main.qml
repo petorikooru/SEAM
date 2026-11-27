@@ -46,6 +46,11 @@ ApplicationWindow {
         activePage = pageId;
         if (pageId === "nodered")
             nodeRedPage.active = true;
+        else if (pageId === "settings")
+            mainStack.replace(qmlFile, {
+                openInfluxSetup: () => influxSetup.showSetup(),
+                openFirstSetup: () => firstSetup.start()
+            });
         else
             mainStack.replace(qmlFile, properties || {});
     }
@@ -86,6 +91,8 @@ ApplicationWindow {
             I18n.setLanguage(appBackend.getSetting("language", "en"));
         }
         refreshSidebar();
+        if (appBackend && appBackend.shouldOpenFirstSetup())
+            Qt.callLater(firstSetup.start);
     }
 
     property bool exportInProgress: false
@@ -126,6 +133,9 @@ ApplicationWindow {
         function onNotificationRaised(title, message) {
             root.notify(title, message, "info");
         }
+        function onLegacyImportNotification(title, message, tone) {
+            root.notify(title, message, tone);
+        }
         function onSensorConnectionChanged(name, online) {
             root.notify(online ? I18n.t("notifications.sensorConnected", "Sensor connected") : I18n.t("notifications.sensorDisconnected", "Sensor disconnected"), name, online ? "success" : "error");
         }
@@ -149,6 +159,10 @@ ApplicationWindow {
         function onCsvExportFinished(error) {
             root.exportInProgress = false;
             root.notify(error ? I18n.t("notifications.exportFailed", "Export failed") : I18n.t("notifications.exportDone", "Export complete"), root.exportTarget + "\n" + (error || qsTr("%L1 rows exported").arg(root.exportRows)), error ? "error" : "success");
+        }
+        function onConfigurationImported() {
+            Theme.applyTheme(root.appBackend.getSetting("theme", "dark"));
+            I18n.setLanguage(root.appBackend.getSetting("language", "en"));
         }
         function onLocationAdded() {
             root.refreshSidebar();
@@ -638,8 +652,15 @@ ApplicationWindow {
                 heading: I18n.t("common.exportingTelemetry", "Exporting telemetry")
                 detail: root.exportTarget + "\n" + root.exportStatus
             }
+            NotificationText {
+                Layout.fillWidth: true
+                visible: !!root.appBackend && root.appBackend.legacyImportActive
+                heading: I18n.t("notifications.importingSqlite", "Importing SQLite telemetry")
+                detail: root.appBackend ? root.appBackend.legacyImportFilename + "\n" + root.appBackend.legacyImportStatus : ""
+            }
             Text {
                 visible: notificationHistory.count === 0 && !root.exportInProgress
+                    && !(root.appBackend && root.appBackend.legacyImportActive)
                 text: I18n.t("notifications.empty", "No notifications yet")
                 color: Theme.subText
             }
@@ -669,6 +690,17 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    FirstSetup {
+        id: firstSetup
+        appBackend: root.appBackend
+        openInfluxSetup: () => influxSetup.showSetup()
+    }
+
+    InfluxSetup {
+        id: influxSetup
+        appBackend: root.appBackend
     }
 
     AddLocation {

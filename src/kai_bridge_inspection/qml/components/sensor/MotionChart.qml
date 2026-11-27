@@ -1,6 +1,7 @@
 import QtQuick
 import QtCharts
 import "../../"
+import "../../common"
 
 Item {
     id: root
@@ -185,8 +186,21 @@ Item {
             }
         }
 
-        MouseArea {
+        ChartPointHover {
             anchors.fill: parent
+            pointer: chartPointer
+            plot: chart.plotArea
+            xMin: axisX.min
+            xMax: axisX.max
+            yMin: axisY.min
+            yMax: axisY.max
+            series: root.seriesObjects
+        }
+
+        MouseArea {
+            id: chartPointer
+            anchors.fill: parent
+            hoverEnabled: true
             acceptedButtons: Qt.LeftButton
             preventStealing: true
 

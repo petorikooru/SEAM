@@ -178,8 +178,10 @@ def test_metric_routes_migrate_and_update_atomically(tmp_path: Path) -> None:
     }
     auxiliary = {"ACC/TEMPERATURE": "/bridge/temp/", "CELLULAR_RSSI": "bridge/rssi"}
     shared = {"": "BEAN/STREAMING", **auxiliary}
-    repository.save_sensor(saved_streaming, routes=shared)
+    repository.save_sensor(saved_streaming, routes=shared, units={"ACC/TEMPERATURE": "°C", "CELLULAR_RSSI": "dBm"})
     repository.save_sensor(saved_streaming)
+    assert repository.get_sensor_metric_units("Renamed") == {"ACC/TEMPERATURE": "°C", "CELLULAR_RSSI": "dBm"}
+    assert repository.list_node_red_metric_units()["bridge/temp"] == "°C"
     assert repository.get_sensor_streams(saved_streaming) == {
         "": "BEAN/STREAMING", "ACC/TEMPERATURE": "bridge/temp", "CELLULAR_RSSI": "bridge/rssi"
     }
@@ -195,8 +197,37 @@ def test_metric_routes_migrate_and_update_atomically(tmp_path: Path) -> None:
 
     periodic = replace(saved_streaming, trigger_mode="periodic", profile="beandevice_inclinometer")
     repository.save_sensor(periodic, profile=periodic.profile, routes={**routes, **auxiliary})
+    assert repository.get_sensor_metric_units("Renamed")["CELLULAR_RSSI"] == "dBm"
     assert "BEAN/STREAMING" not in repository.list_node_red_sensor_streams()
     assert repository.list_node_red_sensor_streams()["bridge/rssi"] == bindings["bridge/rssi"]
 
     repository.delete_sensor("Renamed")
     assert repository.list_node_red_sensor_streams() == {"bridge/nemo": ("NEMO", frozenset())}
+
+
+def test_custom_metric_units_migrate_and_survive_metadata_edits(tmp_path: Path) -> None:
+    import sqlite3
+    from dataclasses import replace
+
+    path = tmp_path / "settings.db"
+    settings = SettingsRepository(path)
+    settings.save_location(LocationRecord("Bridge", "", 0, 0))
+    sensor = SensorRecord(
+        "Custom", "", "Bridge", None, "", 1883, "nodered/CUSTOM", "", "",
+        "CUSTOM", "Custom", 0, "", 0, 0,
+    )
+    routes = {"force": "bridge/force"}
+    settings.save_sensor(sensor, profile="custom", routes=routes)
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE sensor_metric_endpoints DROP COLUMN unit")
+        connection.execute("PRAGMA user_version = 4")
+    settings = SettingsRepository(path)
+    assert settings.get_sensor_metric_units("Custom") == {}
+    settings.save_sensor(sensor, profile="custom", routes=routes, units={"force": "kN"})
+    settings.save_sensor(replace(sensor, name="Renamed"), old_name="Custom")
+    assert settings.get_sensor_metric_units("Renamed") == {"force": "kN"}
+    assert settings.list_node_red_metric_units() == {"bridge/force": "kN"}
+    current = settings.get_sensor("Renamed")
+    assert current is not None
+    settings.save_sensor(current, routes=routes, units={"force": ""})
+    assert settings.list_node_red_metric_units() == {}

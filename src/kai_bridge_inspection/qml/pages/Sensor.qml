@@ -201,6 +201,8 @@ Item {
     function updateLiveMetrics(data, replaceMissing) {
         if (!data)
             return;
+        if (auxiliaryGrid.visible && typeof backend !== "undefined" && backend)
+            auxiliaryGrid.liveUnits = backend.liveMetricUnits(sensorName);
         auxiliaryGrid.updateValues(data, replaceMissing);
         const temp = metricValue(data, ["ACC/TEMPERATURE", "TEMPERATURE", "temp", "temperature"]);
         const battery = metricValue(data, ["BATTERY", "BAT_FUEL_GAUGE_REPSOC", "battery"]);
@@ -296,6 +298,7 @@ Item {
     onSensorNameChanged: {
         liveReadings = Object.create(null);
         resetLiveMetrics();
+        auxiliaryGrid.liveUnits = ({});
         auxiliaryGrid.updateValues({}, true);
         freshnessNow = Date.now();
         monitoringStartedAt = freshnessNow;
@@ -387,6 +390,7 @@ Item {
 
             SensorMetricsGrid {
                 id: sensorMetricsGrid
+                visible: page.sensorData.profile !== "custom"
                 objectName: "sensorMetricsGrid"
                 Layout.fillWidth: true
                 temperature: page.liveTemp
@@ -400,12 +404,12 @@ Item {
                 ntpStatus: page.liveNtpStatus
                 lostSamples: page.liveLostSamples
                 latency: page.liveDataLatency
-                onBatteryHistoryRequested: historyChartDialog.openBattery(page.sensorName)
             }
 
             AuxiliaryMetricsGrid {
                 id: auxiliaryGrid
                 streams: page.sensorData.streams || []
+                showAllConfigured: page.sensorData.profile === "custom"
             }
 
             GridLayout {

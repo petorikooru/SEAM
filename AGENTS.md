@@ -2,9 +2,9 @@
 
 ## Project at a glance
 
-SEAM (Structure Evaluation and Acquisition Monitoring) is a desktop bridge-inspection dashboard. The intended application stack is **Python 3.12+, PyQt6 with QML, and MySQL**. Node-RED owns MQTT connectivity and Sparkplug B decoding; the desktop receives validated `kai.telemetry.v1` JSON over dedicated WebSocket endpoints assigned by sensor profile.
+SEAM (Structure Evaluation and Acquisition Monitoring) is a desktop bridge-inspection dashboard. The intended application stack is **Python 3.12+, PyQt6 with QML, and InfluxDB 2.x for telemetry**. Node-RED owns MQTT connectivity and Sparkplug B decoding; the desktop receives validated `kai.telemetry.v1` JSON over dedicated WebSocket endpoints assigned by sensor profile.
 
-**Important current-state warning:** The repository currently documents and depends on **PySide6** and uses **SQLite**. PyQt6 and MySQL are the desired direction, not an already-completed migration. Do not silently treat the current README, tests, packaging, or existing databases as if they had already been migrated. When changing either stack component, update code, dependency metadata, tests, packaging, and documentation together; keep existing data safe.
+The desktop uses **PySide6/QML**, **InfluxDB 2.x** for telemetry, and **SQLite** for local settings and the sensor catalogue. PyQt6 remains the intended binding migration. Preserve legacy SQLite telemetry files for explicit import.
 
 ## Where to work
 
@@ -28,14 +28,12 @@ SEAM (Structure Evaluation and Acquisition Monitoring) is a desktop bridge-inspe
 - Apply downsampling only to chart data. CSV and Excel must include every matching stored reading and preserve nanosecond timestamps. Keep staged writes and shutdown cancellation so an interrupted export leaves an existing destination intact.
 - Document changes to user workflows in the README, query and export behavior in [telemetry storage](docs/telemetry-storage.md), and slots or signals in the [QML contract](docs/qml-contract.md). Update the [validation procedure](docs/validation.md) when the smoke-test steps change.
 
-## Database direction: MySQL
+## Telemetry database: InfluxDB 2.x
 
-- Use **MySQL** for application persistence going forward. The existing SQLite storage, including `settings.db`, must be treated as legacy state requiring an explicit, tested migration plan; do not delete or overwrite user data.
-- Keep SQL and connection management in a persistence/repository layer; QML must not execute SQL or hold database credentials. Use parameterized queries and transactions for related writes.
-- Store credentials outside source control, for example in environment variables or a local ignored configuration file; never log passwords or connection strings containing secrets. Provide a documented local-development configuration when implementing the migration.
-- Define schema changes as repeatable, versioned migrations. Specify how existing sensor settings and telemetry are copied from SQLite, how duplicates and failed migrations are handled, and how to verify row counts and representative records before retiring the old store.
-- Preserve nanosecond telemetry timestamps without floating-point conversion or loss of precision. Document timestamp format, time zone conventions, indexes, and retention assumptions.
-- Tests should use isolated MySQL fixtures or a disposable test database for integration coverage; unit tests should not require a live production database. Do not claim MySQL support is complete until startup, reads, writes, history, and packaging have been exercised.
+- Keep telemetry access in the repository layer. Use environment variables for the connection and token. Keep credentials out of QML, logs, and version control.
+- Keep UTC nanosecond timestamps, scalar types, duplicate samples, metadata, and unthinned exports intact. Manage retention on the InfluxDB bucket.
+- Keep the SQLite settings catalogue and preserve legacy telemetry files. Use the documented read-only import to transfer existing readings.
+- Test persistence with a disposable InfluxDB 2.x bucket. Unit tests must run without a live production service.
 
 ## UI direction: PyQt6 + QML
 
@@ -75,4 +73,4 @@ mypy src
 node --check nodered/node-red-contrib-kai-sparkplug/nodes/kai-sparkplug-decode.js
 python -m json.tool nodered/flows/spbv1.0-kai-bridge.json > /dev/null
 
-Also run a desktop startup/QML smoke test when changing UI or packaging, and a disposable-MySQL integration test when changing persistence. If a check cannot run in the current environment, state that explicitly rather than claiming it passed.
+Also run a desktop startup/QML smoke test when changing UI or packaging, and a disposable-InfluxDB integration test when changing persistence. If a check cannot run in the current environment, state that explicitly rather than claiming it passed.

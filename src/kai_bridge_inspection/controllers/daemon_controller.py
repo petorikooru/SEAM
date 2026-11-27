@@ -13,6 +13,7 @@ import os
 import shutil
 from collections import defaultdict, deque
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -25,9 +26,10 @@ from kai_bridge_inspection.domain.enums import DropPolicy
 from kai_bridge_inspection.domain.models import TelemetryPoint
 from kai_bridge_inspection.ipc.protocol import telemetry_point_to_dict
 from kai_bridge_inspection.nodered.payload import NodeRedPayloadError, parse_node_red_payload
+from kai_bridge_inspection.settings.influx import INFLUX_SETUP_REQUIRED
 from kai_bridge_inspection.settings.repository import SettingsRepository
 from kai_bridge_inspection.telemetry.batch_writer import TelemetryBatchWriter
-from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRepository
+from kai_bridge_inspection.telemetry.influx_repository import InfluxTelemetryRepository
 
 LOGGER = logging.getLogger(__name__)
 
@@ -59,11 +61,12 @@ class DaemonController(QObject):
     nodeRedReady = Signal(QUrl, str)
     nodeRedInstallNeeded = Signal()
     _batchCommitted = Signal(object)
+    storageError = Signal(str)
 
     def __init__(
         self,
         settings: SettingsRepository,
-        telemetry_database: Path,
+        telemetry_repository: InfluxTelemetryRepository,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -80,7 +83,8 @@ class DaemonController(QObject):
         self._connected_endpoints: set[str] = set()
         self._server_config: tuple[str, str] | None = None
         self._endpoint_streams: dict[str, tuple[str, frozenset[str]]] = {}
-        self._repository = SQLiteTelemetryRepository(telemetry_database)
+        self._metric_units: dict[str, str] = {}
+        self._repository = telemetry_repository
         self._writer = TelemetryBatchWriter(
             self._repository,
             queue_capacity=2_048,
@@ -88,6 +92,7 @@ class DaemonController(QObject):
             flush_interval_seconds=0.35,
             drop_policy=DropPolicy.DROP_NEWEST,
             on_batch_written=self._on_batch_written,
+            on_write_error=self.storageError.emit,
         )
         self._batchCommitted.connect(self._publish_committed_batch)
         self._reconnect_timer = QTimer(self)
@@ -186,6 +191,8 @@ class DaemonController(QObject):
 
         def retry() -> None:
             nonlocal attempts, launched
+            if self._node_red_probe is not probe:
+                return
             attempts += 1
             if not launched:
                 program = shutil.which("node-red") if os.name != "nt" else None
@@ -231,7 +238,13 @@ class DaemonController(QObject):
     @Slot()
     def stopDaemon(self) -> None:
         self._collection_enabled = False
+        probe = self._node_red_probe
+        self._node_red_probe = None
+        if probe is not None:
+            probe.abort()
+            probe.deleteLater()
         self._close_sockets()
+        self._last_error = ""
         self._set_state("STOPPED", running=False, connected=False)
 
     @Slot()
@@ -270,8 +283,7 @@ class DaemonController(QObject):
         self.statusChanged.emit(self._status_snapshot())
 
     def close(self) -> None:
-        self._collection_enabled = False
-        self._close_sockets()
+        self.stopDaemon()
         self._writer.flush(timeout_seconds=5.0)
         self._writer.stop(timeout_seconds=5.0)
         self._repository.close()
@@ -279,6 +291,10 @@ class DaemonController(QObject):
     @Slot()
     def _ensure_connections(self) -> None:
         if not self._collection_enabled:
+            return
+        if not self._repository.configured:
+            self._collection_enabled = False
+            self._fail(INFLUX_SETUP_REQUIRED)
             return
         server_config = (
             self._settings.get_setting("nr_address", "127.0.0.1"),
@@ -299,6 +315,7 @@ class DaemonController(QObject):
             if endpoint not in self._sockets:
                 self._sockets[endpoint] = self._create_socket(endpoint)
         self._endpoint_streams = streams
+        self._metric_units = self._settings.list_node_red_metric_units()
         if not streams:
             self._fail("No Node-RED WebSocket paths are configured")
             return
@@ -381,6 +398,9 @@ class DaemonController(QObject):
         elif allowed_metrics and any(point.metric_name not in allowed_metrics for point in points):
             self._last_error = f"{endpoint}: expected metric_name in {sorted(allowed_metrics)!r}"
         else:
+            unit = self._metric_units.get(endpoint)
+            if unit:
+                points = [replace(point, unit=unit) if not point.unit else point for point in points]
             if self._writer.submit(points):
                 return
             self._last_error = "Telemetry writer queue is full; newest Node-RED batch was dropped"

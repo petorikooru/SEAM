@@ -27,6 +27,10 @@ Page {
     property string liveRssi: "-- dBm"
     property string liveSampleRate: "-- Hz"
     property var appBackend: typeof backend !== "undefined" ? backend : null
+    readonly property var streamMetrics: selectedSensorData.profile_metrics || []
+    readonly property bool sharedNemoSense: selectedSensorData.profile === "nemosense"
+    readonly property bool hasAcceleration: sharedNemoSense || ["ACC/X", "ACC/Y", "ACC/Z"].some(metric => streamMetrics.includes(metric))
+    readonly property bool hasInclination: sharedNemoSense || ["ACC/ROLL", "ACC/PITCH"].some(metric => streamMetrics.includes(metric))
     property bool compact: width < 920
     property bool isFrozen: false
     property bool accelPanMode: true
@@ -886,13 +890,15 @@ Page {
                                 GridLayout {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    Layout.minimumHeight: columns === 2 ? 510 : 1040
-                                    columns: width >= 720 ? 2 : 1
+                                    visible: page.hasAcceleration || page.hasInclination
+                                    Layout.minimumHeight: page.hasAcceleration && page.hasInclination && columns === 1 ? 1040 : 510
+                                    columns: width >= 720 && page.hasAcceleration && page.hasInclination ? 2 : 1
                                     columnSpacing: 14
                                     rowSpacing: 14
 
                                     MotionChartPanel {
                                         id: accelChartPanel
+                                        visible: page.hasAcceleration
                                         titleText: I18n.t("sensor.accelerometer", "Accelerometer")
                                         subtitleText: I18n.t("sensor.accelerometerHelp", "Three-axis acceleration")
                                         iconText: Icons.chart
@@ -951,6 +957,7 @@ Page {
 
                                     MotionChartPanel {
                                         id: inclinoChartPanel
+                                        visible: page.hasInclination
                                         titleText: I18n.t("sensor.inclinometer", "Inclinometer")
                                         subtitleText: I18n.t("sensor.inclinometerHelp", "Pitch and roll angles")
                                         iconText: Icons.pinPoint

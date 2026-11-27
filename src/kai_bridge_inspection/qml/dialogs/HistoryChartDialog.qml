@@ -19,10 +19,12 @@ Popup {
     anchors.centerIn: Overlay.overlay
 
     property string sensorName: ""
+    readonly property var appBackend: typeof backend !== "undefined" ? backend : null
+    readonly property bool usingArchive: !!appBackend && !!appBackend.historyArchiveUrl
     property string dialogTitle: "Historical Graph"
-    property bool metricSelectionEnabled: true
 
     property int presetMetricCount: 0
+    property var configuredUnits: ({})
     property int metricLookup: 0
     property bool discoverMetrics: false
     property bool panMode: true
@@ -57,13 +59,14 @@ Popup {
         property double startMs: 0
         property double endMs: 0
         property double offsetMs: 0
+        property string archiveUrl: ""
 
         title: I18n.t("sensor.saveExport", "Save Telemetry Export")
         fileMode: Dialogs.FileDialog.SaveFile
         nameFilters: [qsTr("Split Excel workbooks (*.zip)"), qsTr("Excel workbook (*.xlsx)"), qsTr("CSV (*.csv)")]
         defaultSuffix: selectedNameFilter.index === 1 ? "xlsx" : selectedNameFilter.index === 2 ? "csv" : "zip"
         onAccepted: {
-            if (!backend.exportHistoryRange(selectedFile.toString(), exportSensor, startMs, endMs, defaultSuffix, offsetMs)) {
+            if (!backend.exportHistoryRange(selectedFile.toString(), exportSensor, startMs, endMs, defaultSuffix, offsetMs, archiveUrl)) {
                 dialog.statusError = true;
                 statusText.text = I18n.t("sensor.exportCouldNotStart", "Could not start export.");
             }
@@ -158,8 +161,8 @@ Popup {
         return Qt.formatDateTime(date, format) === input ? date.getTime() / 1000 : NaN;
     }
 
-    onVisibleChanged: if (typeof backend !== "undefined")
-        backend.setHistoryVisible(visible)
+    onVisibleChanged: if (appBackend)
+        appBackend.setHistoryVisible(visible)
     onClosed: {
         metricLookup = 0;
         historyRequest = 0;
@@ -179,6 +182,12 @@ Popup {
         if (typeof backend === "undefined")
             return false;
         const sensor = backend.getSensorData(name, false);
+        const units = Object.create(null);
+        for (const stream of sensor.streams || []) {
+            if (stream.unit)
+                units[stream.metric] = stream.unit;
+        }
+        configuredUnits = units;
         discoverMetrics = !!sensor.profile && sensor.profile !== "nemosense";
         if (!discoverMetrics)
             return false;
@@ -197,35 +206,18 @@ Popup {
             metricModel.append({
                 label: label,
                 metrics: metric,
-                yTitle: label
+                yTitle: configuredUnits[metric] ? label + " (" + configuredUnits[metric] + ")" : label
             });
             existing.add(metric);
         }
     }
 
-    function openBattery(name) {
-        loadSensorMetrics(name);
-        sensorName = name;
-        dialogTitle = "Battery / Power Telemetry";
-        // Keep the selector enabled. NemoSense battery data can arrive as
-        // percent, voltage, current, temperature, charger status, or power rail
-        // metrics, so a locked single "Battery" option is misleading when only
-        // some status packets have arrived.
-        metricSelectionEnabled = true;
-        metricCombo.currentIndex = 0;
-        useRecentRange();
-        rangeCombo.currentIndex = 0;
-        open();
-        queueRefresh();
-    }
-
     function openHistory(name) {
         sensorName = name;
         dialogTitle = "Historical Telemetry";
-        metricSelectionEnabled = true;
         metricCombo.currentIndex = loadSensorMetrics(name) ? presetMetricCount : 3;
         useRecentRange();
-        rangeCombo.currentIndex = 0;
+        rangeCombo.currentIndex = usingArchive ? 3 : 0;
         open();
         queueRefresh();
     }
@@ -233,7 +225,6 @@ Popup {
     function openMotion(name, metrics) {
         sensorName = name;
         dialogTitle = I18n.t("sensor.motionHistory", "Motion history");
-        metricSelectionEnabled = true;
         loadSensorMetrics(name);
         for (let i = 0; i < presetMetricCount; ++i) {
             if (metricModel.get(i).metrics === metrics) {
@@ -242,7 +233,7 @@ Popup {
             }
         }
         useRecentRange();
-        rangeCombo.currentIndex = 0;
+        rangeCombo.currentIndex = usingArchive ? 3 : 0;
         open();
         queueRefresh();
     }
@@ -349,6 +340,25 @@ Popup {
 
     Connections {
         target: typeof backend !== "undefined" ? backend : null
+        function onHistoryArchiveChanged() {
+            if (!dialog.visible)
+                return;
+            const activeMetric = metricModel.get(metricCombo.currentIndex)?.metrics;
+            dialog.loadSensorMetrics(dialog.sensorName);
+            for (let i = 0; i < metricModel.count; ++i) {
+                if (metricModel.get(i).metrics === activeMetric) {
+                    metricCombo.currentIndex = i;
+                    break;
+                }
+            }
+            if (metricCombo.currentIndex < 0)
+                metricCombo.currentIndex = 0;
+            if (dialog.usingArchive)
+                rangeCombo.currentIndex = 3;
+            dialog.metricLookup = 0;
+            dialog.exportRange = null;
+            dialog.queueRefresh();
+        }
         function onHistoryMetricsReady(request, metrics) {
             if (dialog.visible && request === dialog.metricLookup)
                 dialog.appendMetrics(metrics);
@@ -360,6 +370,12 @@ Popup {
         function onHistoryReady(request, results) {
             if (dialog.visible && request === dialog.historyRequest) {
                 dialog.historyRequest = 0;
+                if (dialog.selectedRange && dialog.overviewResults && results[0]?.error) {
+                    dialog.resetView();
+                    dialog.statusError = true;
+                    statusText.text = "Could not load the selection. Showing the overview. " + (results[0].hint || "");
+                    return;
+                }
                 if (!dialog.selectedRange)
                     dialog.overviewResults = results;
                 dialog.displayHistory(results);
@@ -568,35 +584,23 @@ Popup {
     ListModel {
         id: rangeModel
         ListElement {
-            label: "Last 1 Hour"
+            label: "1 hour"
             hours: 1
         }
         ListElement {
-            label: "Last 24 Hours"
+            label: "24 hour"
             hours: 24
         }
         ListElement {
-            label: "Last 5 Days"
-            hours: 120
+            label: "1 week"
+            hours: 168
         }
         ListElement {
-            label: "Last 30 Days"
-            hours: 720
-        }
-        ListElement {
-            label: "Last 6 Months"
-            hours: 4320
-        }
-        ListElement {
-            label: "Last 12 Months"
-            hours: 8760
-        }
-        ListElement {
-            label: "All Data"
+            label: "All data"
             hours: 0
         }
         ListElement {
-            label: "Custom date and time"
+            label: "Custom"
             hours: -1
         }
     }
@@ -612,6 +616,36 @@ Popup {
         anchors.fill: parent
         anchors.margins: 24
         spacing: 12
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideMiddle
+                color: Theme.subText
+                text: dialog.usingArchive
+                    ? I18n.t("history.archiveSource", "SQLite archive") + " · " + dialog.appBackend.historyArchiveName
+                    : I18n.t("history.influxSource", "InfluxDB")
+            }
+
+            WinButton {
+                text: I18n.t("history.openArchive", "Open SQLite archive…")
+                iconName: Icons.folder
+                enabled: !!dialog.appBackend
+                onClicked: {
+                    const file = dialog.appBackend.chooseTelemetryPath(
+                        I18n.t("history.chooseArchive", "Choose a SQLite telemetry archive"), false);
+                    if (file)
+                        dialog.appBackend.setHistoryArchive(file);
+                }
+            }
+            WinButton {
+                visible: dialog.usingArchive
+                text: I18n.t("history.useInflux", "Use InfluxDB")
+                onClicked: dialog.appBackend.setHistoryArchive("")
+            }
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -643,7 +677,6 @@ Popup {
                 id: metricCombo
                 textRole: "label"
                 model: metricModel
-                enabled: dialog.metricSelectionEnabled
                 Layout.preferredWidth: 210
                 onActivated: queueRefresh()
             }
@@ -747,6 +780,7 @@ Popup {
                 onClicked: {
                     exportFileDialog.exportSensor = dialog.sensorName;
                     exportFileDialog.offsetMs = dialog.clockOffsetMs;
+                    exportFileDialog.archiveUrl = dialog.appBackend.historyArchiveUrl;
                     exportFileDialog.startMs = dialog.chartReady ? Math.max(dialog.exportRange.start, axisX.min.getTime()) : dialog.exportRange.start;
                     exportFileDialog.endMs = dialog.chartReady ? Math.min(dialog.exportRange.end, axisX.max.getTime()) : dialog.exportRange.end;
                     exportFileDialog.open();
@@ -932,6 +966,19 @@ Popup {
                         dialog.selectRange(Math.floor(start + span * left), Math.max(Math.floor(start + span * left), Math.ceil(start + span * right) - 1));
                     }
                 }
+            }
+
+            ChartPointHover {
+                anchors.fill: parent
+                visible: dialog.chartReady
+                pointer: chartDrag
+                plot: historyChart.plotArea
+                xMin: axisX.min.getTime()
+                xMax: axisX.max.getTime()
+                yMin: axisY.min
+                yMax: axisY.max
+                series: [lineA, lineB, lineC]
+                dateTime: true
             }
 
             Rectangle {

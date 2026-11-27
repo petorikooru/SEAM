@@ -52,6 +52,36 @@ To add another sensor:
 
 A NemoSense endpoint carries the complete canonical envelope for that device.
 
+### Automatic BeanAir Streaming routes from SEAM
+
+Deploy your BeanAir Streaming flow in Node-RED and configure its MQTT broker.
+Use the BeanAir flow layout with tab variables `DEVICE_ID` (the uppercase
+16-digit MAC) and `MQTT_TOPIC` (`<MAC>/STREAMING`), an MQTT input on
+`${MQTT_TOPIC}`, and the **Build WebSocket telemetry payload** Function that
+reads `DEVICE_ID`. When adding a MAC that has no flow yet, SEAM uses one
+enabled template with this structure. The template's streaming pipeline
+can include Function and Join nodes.
+
+In **Add Sensor → BeanDevice → Streaming**, enter the 16-digit MAC, with
+optional colons or hyphens, and keep **Create the WebSocket route in
+Node-RED** selected. SEAM saves the uppercase MAC and subscribes at
+`/<MAC>/STREAMING` after Node-RED accepts the update. If this flow already
+serves the requested MAC at that path, SEAM reuses it. For a new MAC,
+SEAM copies the streaming MQTT input, parser, and payload builder into a
+separate tab and reuses the configured broker. Periodic and auxiliary
+streams still use paths configured in the sensor form.
+
+For an authenticated editor, set `SEAM_NODE_RED_ADMIN_TOKEN` before launching
+SEAM. The token needs permission to read and write flows. Use HTTPS for a
+remote editor that uses a token. The Admin API uses the configured Node-RED
+editor address, including any path prefix.
+
+In Sensor Settings, entering a different MAC enables automatic routing for
+Streaming. Clear the checkbox to enter a path manually. Changing the MAC
+keeps the old route deployed. If Node-RED reports a path conflict, review it
+in the editor. Save any outstanding editor changes before provisioning and
+reload the editor when prompted.
+
 ## 4. Verify each endpoint
 
 Browser console example:

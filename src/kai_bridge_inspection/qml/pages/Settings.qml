@@ -9,6 +9,13 @@ import "../components"
 
 Item {
     id: page
+    property var openInfluxSetup: null
+    property var openFirstSetup: null
+    property string configurationMessage: ""
+    property bool configurationError: false
+    property int configurationRevision: 0
+    readonly property var appBackend: typeof backend !== "undefined" ? backend : null
+    readonly property var updateController: typeof applicationController !== "undefined" ? applicationController : null
 
     ColumnLayout {
         anchors.fill: parent
@@ -192,7 +199,7 @@ Item {
                                 color: Theme.text
                             }
                             Text {
-                                text: qsTr("Installed version %1").arg(applicationController.version)
+                                text: qsTr("Installed version %1").arg((page.updateController ? page.updateController.version : ""))
                                 color: Theme.subText
                             }
 
@@ -200,19 +207,19 @@ Item {
                                 text: I18n.t("settings.checkUpdates", "Check for Updates")
                                 Layout.preferredWidth: 200
                                 Layout.topMargin: 4
-                                enabled: !applicationController.updateBusy
+                                enabled: page.updateController && !page.updateController.updateBusy
                                 onClicked: applicationController.checkForUpdates()
                             }
                             Text {
                                 Layout.fillWidth: true
                                 visible: text.length > 0
-                                text: applicationController.updateStatus
+                                text: (page.updateController ? page.updateController.updateStatus : "")
                                 color: Theme.subText
                                 wrapMode: Text.WordWrap
                             }
                             WinButton {
-                                visible: applicationController.updateInstallable
-                                enabled: !applicationController.updateBusy
+                                visible: (page.updateController ? page.updateController.updateInstallable : false)
+                                enabled: page.updateController && !page.updateController.updateBusy
                                 text: qsTr("Download and open installer")
                                 onClicked: applicationController.installUpdate()
                             }
@@ -255,11 +262,22 @@ Item {
                                 color: Theme.text
                             }
                             Text {
-                                text: I18n.t("settings.databaseHelp", "Manage where local telemetry and configuration data is stored.")
+                                text: page.appBackend && page.appBackend.influxRestartRequired
+                                    ? I18n.t("influx.restart", "Settings saved. Restart SEAM to switch the active connection.")
+                                    : page.appBackend && page.appBackend.influxConfigured
+                                        ? I18n.t("settings.influxConfigured", "Telemetry storage: InfluxDB 2.x. The folder below contains local application settings.")
+                                        : I18n.t("settings.influxUnconfigured", "Configure InfluxDB to enable telemetry storage. The folder below contains local application settings.")
                                 font.pixelSize: 14
                                 color: Theme.subText
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
+                            }
+
+                            WinButton {
+                                text: I18n.t("influx.configure", "Configure InfluxDB")
+                                iconName: Icons.database
+                                enabled: !!page.openInfluxSetup
+                                onClicked: page.openInfluxSetup()
                             }
 
                             RowLayout {
@@ -271,7 +289,7 @@ Item {
                                     id: dbPathField
                                     Layout.fillWidth: true
                                     readOnly: true
-                                    text: typeof backend !== "undefined" ? backend.getDbPath() : ""
+                                    text: page.appBackend ? page.appBackend.getDbPath() : ""
                                     color: Theme.subText
                                 }
                             }
@@ -291,7 +309,15 @@ Item {
                                     text: I18n.t("settings.changeLocation", "Change Location")
                                     isAccent: true
                                     height: 38
-                                    onClicked: dbFolderDialog.open()
+                                    enabled: !!page.appBackend
+                                    onClicked: {
+                                        const folder = page.appBackend.chooseTelemetryPath(
+                                            I18n.t("settings.selectDatabase", "Select New Database Folder"), true);
+                                        if (folder) {
+                                            page.appBackend.setDbFolder(folder);
+                                            dbPathField.text = page.appBackend.getDbPath();
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -299,117 +325,88 @@ Item {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: expCol.implicitHeight + 32
+                        implicitHeight: setupCol.implicitHeight + 32
                         color: Theme.card
                         radius: 8
                         border.color: Theme.border
 
                         ColumnLayout {
-                            id: expCol
+                            id: setupCol
                             anchors.fill: parent
                             anchors.margins: 16
                             spacing: 12
 
                             Text {
-                                text: I18n.t("settings.export", "Export Telemetry Data")
+                                text: I18n.t("setup.settingsTitle", "Setup and configuration")
                                 font.pixelSize: 18
                                 font.bold: true
                                 color: Theme.text
                             }
-                            Text {
-                                text: I18n.t("settings.exportHelp", "Export saved sensor telemetry to a standard CSV file.")
-                                font.pixelSize: 14
-                                color: Theme.subText
-                                wrapMode: Text.WordWrap
+
+                            Flow {
                                 Layout.fillWidth: true
+                                spacing: 8
+                                WinButton {
+                                    text: I18n.t("setup.runAgain", "Run first setup")
+                                    enabled: !!page.openFirstSetup
+                                    onClicked: page.openFirstSetup()
+                                }
+                                WinButton {
+                                    text: I18n.t("setup.exportConfig", "Export configuration")
+                                    onClicked: exportConfigDialog.open()
+                                }
+                                WinButton {
+                                    text: I18n.t("setup.importConfig", "Import configuration")
+                                    onClicked: importConfigDialog.open()
+                                }
                             }
 
-                            RowLayout {
+                            Text {
                                 Layout.fillWidth: true
-                                spacing: 16
-                                Layout.topMargin: 4
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: 13
+                                color: Theme.subText
+                                text: I18n.t("setup.configHelp", "Configuration files carry preferences, server addresses, locations, and sensor mappings. Enter your API token separately.")
+                            }
 
-                                ColumnLayout {
-                                    spacing: 6
-                                    Text {
-                                        text: I18n.t("settings.timeRange", "TIME RANGE")
-                                        color: Theme.accent
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                    }
-                                    ComboBox {
-                                        id: exportRangeCombo
-                                        Layout.preferredWidth: 200
-                                        font.pixelSize: 14
-                                        model: [I18n.t("ranges.hour", "Last 1 Hour"), I18n.t("ranges.day", "Last 24 Hours"), I18n.t("ranges.week", "Last 7 Days"), I18n.t("ranges.all", "All Data")]
-                                        currentIndex: 1
+                            Text {
+                                visible: !!page.configurationMessage
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: page.configurationError ? Theme.danger : Theme.subText
+                                text: page.configurationMessage
+                            }
 
-                                        background: Rectangle {
-                                            color: Theme.controlBg
-                                            radius: 6
-                                            border.color: exportRangeCombo.activeFocus ? Theme.accent : Theme.border
-                                            border.width: exportRangeCombo.activeFocus ? 2 : 1
-                                            Behavior on border.color {
-                                                ColorAnimation {
-                                                    duration: 150
-                                                }
-                                            }
-                                        }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: 13
+                                color: Theme.subText
+                                text: I18n.t("setup.legacyHelp", "Copy readings from a legacy SQLite telemetry.db file into the active InfluxDB bucket.")
+                            }
 
-                                        contentItem: Text {
-                                            text: exportRangeCombo.displayText
-                                            color: Theme.text
-                                            font.pixelSize: 14
-                                            verticalAlignment: Text.AlignVCenter
-                                            leftPadding: 12
-                                        }
-
-                                        delegate: ItemDelegate {
-                                            width: exportRangeCombo.width
-                                            contentItem: Text {
-                                                text: modelData
-                                                color: Theme.text
-                                                font.pixelSize: 14
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
-                                            background: Rectangle {
-                                                color: exportRangeCombo.highlightedIndex === index ? Theme.controlHover : "transparent"
-                                                radius: 4
-                                            }
-                                        }
-
-                                        popup: Popup {
-                                            y: exportRangeCombo.height + 4
-                                            width: exportRangeCombo.width
-                                            padding: 4
-                                            background: Rectangle {
-                                                color: Theme.dialog
-                                                border.color: Theme.border
-                                                radius: 6
-                                            }
-                                            contentItem: ListView {
-                                                clip: true
-                                                implicitHeight: contentHeight
-                                                model: exportRangeCombo.popup.visible ? exportRangeCombo.delegateModel : null
-                                                currentIndex: exportRangeCombo.highlightedIndex
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
-
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
                                 WinButton {
-                                    Layout.alignment: Qt.AlignBottom
-                                    iconName: Icons.download
-                                    text: I18n.t("settings.exportToCsv", "Export to CSV")
-                                    isAccent: true
-                                    Layout.preferredHeight: 38
-                                    Layout.preferredWidth: 160
-                                    onClicked: exportFileDialog.open()
+                                    text: I18n.t("setup.importSqlite", "Import SQLite telemetry")
+                                    enabled: !!page.appBackend && page.appBackend.influxConfigured
+                                        && !page.appBackend.influxRestartRequired && !page.appBackend.legacyImportActive
+                                    onClicked: legacyImportDialog.open()
                                 }
+                                WinButton {
+                                    text: I18n.t("setup.cancelImport", "Cancel import")
+                                    visible: !!page.appBackend && page.appBackend.legacyImportActive
+                                    onClicked: page.appBackend.cancelLegacyImport()
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.subText
+                                visible: !!text
+                                text: page.appBackend ? page.appBackend.legacyImportStatus : ""
                             }
                         }
                     }
@@ -444,7 +441,10 @@ Item {
                             Switch {
                                 id: gatheringSwitch
                                 text: I18n.t("settings.backgroundCollection", "Enable Background Data Collection")
-                                checked: typeof backend !== "undefined" ? (backend.getSetting("data_gathering", "true") === "true") : true
+                                checked: {
+                                    page.configurationRevision;
+                                    return page.appBackend ? page.appBackend.getSetting("data_gathering", "true") === "true" : true;
+                                }
 
                                 indicator: Rectangle {
                                     implicitWidth: 44
@@ -496,7 +496,10 @@ Item {
                             Switch {
                                 id: debugSwitch
                                 text: I18n.t("settings.debugLogs", "Enable Console Debug Logs")
-                                checked: typeof backend !== "undefined" ? backend.getDebugPrint() : false
+                                checked: {
+                                    page.configurationRevision;
+                                    return page.appBackend ? page.appBackend.getDebugPrint() : false;
+                                }
 
                                 indicator: Rectangle {
                                     implicitWidth: 44
@@ -555,46 +558,43 @@ Item {
         }
     }
 
-    FolderDialog {
-        id: dbFolderDialog
-        title: I18n.t("settings.selectDatabase", "Select New Database Folder")
-        onAccepted: {
-            if (typeof backend !== "undefined") {
-                backend.setDbFolder(folder);
-                dbPathField.text = backend.getDbPath();
-            }
+    Connections {
+        target: page.appBackend
+        function onConfigurationImported() {
+            ++page.configurationRevision;
         }
     }
 
     FileDialog {
-        id: exportFileDialog
-        title: I18n.t("settings.saveCsv", "Save Exported CSV")
+        id: exportConfigDialog
+        title: I18n.t("setup.exportConfig", "Export configuration")
         fileMode: FileDialog.SaveFile
-        defaultSuffix: "csv"
-        nameFilters: ["CSV files (*.csv)"]
+        defaultSuffix: "json"
+        nameFilters: ["SEAM configuration (*.json)"]
         onAccepted: {
-            const filepath = exportFileDialog.file.toString();
-
-            let now = Date.now() / 1000;
-            let startTime = 0;
-
-            switch (exportRangeCombo.currentIndex) {
-            case 0:
-                startTime = now - 3600;
-                break;
-            case 1:
-                startTime = now - (24 * 3600);
-                break;
-            case 2:
-                startTime = now - (7 * 24 * 3600);
-                break;
-            default:
-                startTime = 0;
-                break;
-            }
-
-            if (typeof backend !== "undefined")
-                backend.exportData(filepath, startTime, 0);
+            const error = page.appBackend.exportConfiguration(file.toString());
+            page.configurationError = !!error;
+            page.configurationMessage = error || I18n.t("setup.exportDone", "Configuration exported.");
         }
+    }
+
+    FileDialog {
+        id: importConfigDialog
+        title: I18n.t("setup.importConfig", "Import configuration")
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["SEAM configuration (*.json)"]
+        onAccepted: {
+            const error = page.appBackend.importConfiguration(file.toString());
+            page.configurationError = !!error;
+            page.configurationMessage = error || I18n.t("setup.importDone", "Configuration imported.");
+        }
+    }
+
+    FileDialog {
+        id: legacyImportDialog
+        title: I18n.t("setup.importSqlite", "Import SQLite telemetry")
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["SQLite databases (*.db *.sqlite *.sqlite3)", "All files (*)"]
+        onAccepted: page.appBackend.startLegacyImport(file.toString())
     }
 }

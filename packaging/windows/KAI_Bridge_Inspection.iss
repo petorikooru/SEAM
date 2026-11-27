@@ -33,7 +33,7 @@ ChangesAssociations=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 Name: "launchstartup"; Description: "Start KAI Bridge Inspection when Windows starts"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]

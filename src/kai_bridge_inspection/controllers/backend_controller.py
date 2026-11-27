@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shutil
+import sqlite3
 import time
-from uuid import uuid4
 from collections import defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
@@ -21,20 +23,53 @@ from pathlib import Path
 from statistics import median
 from threading import Event
 from typing import Final
+from uuid import uuid4
 
 from PySide6.QtCharts import QXYSeries
-from PySide6.QtCore import Property, QIODevice, QObject, QPointF, QSaveFile, QTimer, QUrl, Qt, Signal, Slot
+from PySide6.QtCore import (
+    Property,
+    QIODevice,
+    QObject,
+    QPointF,
+    QSaveFile,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtWidgets import QFileDialog
 
 from kai_bridge_inspection.application.paths import ApplicationPaths
+from kai_bridge_inspection.domain.errors import ConfigurationError, TelemetryStorageError
 from kai_bridge_inspection.domain.models import HistoricalQuery, LocationRecord, SensorRecord
+from kai_bridge_inspection.nodered.beanair_routes import (
+    beanair_mac,
+    beanair_route_path,
+    provision_beanair_flow,
+)
+from kai_bridge_inspection.settings.configuration import (
+    export_configuration,
+    import_configuration,
+    validate_node_red,
+)
+from kai_bridge_inspection.settings.influx import (
+    INFLUX_SETUP_REQUIRED,
+    InfluxConnection,
+    load_influx_connection,
+    save_influx_connection,
+)
 from kai_bridge_inspection.settings.repository import (
     SENSOR_PROFILES,
     SettingsRepository,
     sensor_acquisition_mode,
 )
-from kai_bridge_inspection.telemetry.history_range import nemosense_clock_offset_ms
+from kai_bridge_inspection.telemetry.history_range import HistoryPreview, nemosense_clock_offset_ms
+from kai_bridge_inspection.telemetry.influx_repository import InfluxTelemetryRepository
+from kai_bridge_inspection.telemetry.legacy_import import import_legacy_telemetry
 from kai_bridge_inspection.telemetry.query_service import TelemetryQueryService
 from kai_bridge_inspection.telemetry.retention import history_outage_threshold_seconds
 from kai_bridge_inspection.telemetry.sqlite_repository import SQLiteTelemetryRepository
@@ -69,12 +104,22 @@ def _live_plot_points(points: list[tuple[float, float]]) -> list[tuple[float, fl
 class BackendController(QObject):
     """Stable bridge for the supplied QML while core services remain replaceable."""
 
+    configurationImported = Signal()
+    setupNodeRedTestFinished = Signal(bool, str)
+    legacyImportChanged = Signal()
+    _legacyImportProgress = Signal(str)
+    _legacyImportFinished = Signal(str, str)
+    legacyImportNotification = Signal(str, str, str)
+    influxSettingsChanged = Signal()
+    influxTestFinished = Signal(int, bool, str)
     historyMetricsReady = Signal(int, "QVariantList")
     _historyMetricsCompleted = Signal(int, "QVariantList")
     historyProgress = Signal(int, int)
     _historyProgress = Signal(int, int)
+    historyArchiveChanged = Signal()
     historyReady = Signal(int, "QVariantList")
     _historyCompleted = Signal(int, "QVariantList")
+    beanAirRouteReady = Signal(int, str, str, str)
     nodeRedConfigChanged = Signal()
     nodeRedBindingsChanged = Signal()
     mqttConfigChanged = Signal()
@@ -96,21 +141,37 @@ class BackendController(QObject):
         paths: ApplicationPaths,
         settings: SettingsRepository,
         daemon_controller: DaemonController,
+        telemetry_repository: InfluxTelemetryRepository,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._otac_network = QNetworkAccessManager(self)
+        self._beanair_route_request = 0
         self.paths = paths
         self.settings = settings
         self.daemon_controller = daemon_controller
-        self.telemetry_repository = SQLiteTelemetryRepository(paths.telemetry_db)
+        self.telemetry_repository = telemetry_repository
         self.query_service = TelemetryQueryService(self.telemetry_repository)
+        self._influx_environment = InfluxConnection.from_environment()
+        self._influx_test_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-influx-test")
+        self._influx_test: Future[None] | None = None
+        self._influx_test_request = 0
+        self._influx_restart_required = False
+        self._legacy_import_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-legacy-import")
+        self._legacy_import_cancel = Event()
+        self._legacy_import_active = False
+        self._legacy_import_status = ""
+        self._legacy_import_filename = ""
+        self._legacyImportProgress.connect(self._update_legacy_import, Qt.ConnectionType.QueuedConnection)
+        self._legacyImportFinished.connect(self._finish_legacy_import, Qt.ConnectionType.QueuedConnection)
         self._broker_ids: list[int] = []
         self._charts_paused = False
         self._history_visible = False
         self._history_metrics_request = 0
         self._history_metrics_job: Future[list[str]] | None = None
         self._history_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-history")
+        self._archive_history_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-archive-history")
+        self._history_archive_path = self.settings.get_setting("history_archive_path")
         self._history_job: Future[list[dict[str, object]]] | None = None
         self._history_request = 0
         self._history_cancel = Event()
@@ -125,7 +186,10 @@ class BackendController(QObject):
         self._render_keys: dict[tuple[str, str], tuple[float, float, int, float]] = {}
         self._chart_series: dict[str, dict[str, QXYSeries | None]] = {}
         self._buffers: dict[str, dict[str, deque[tuple[float, float]]]] = {}
+        self._live_clock_samples: dict[str, tuple[int, int]] = {}
+        self._history_clock_offsets: dict[str, int] = {}
         self._latest_values: dict[str, dict[str, object]] = defaultdict(dict)
+        self._live_metric_units: dict[str, dict[str, str]] = defaultdict(dict)
         self._device_to_sensor: dict[str, str] = {}
         self._sensor_to_device: dict[str, str] = {}
         self._sensor_profiles: dict[str, str] = {}
@@ -136,11 +200,178 @@ class BackendController(QObject):
         self._sensor_watch.start()
         self.daemon_controller.telemetryBatch.connect(self._on_telemetry_batch)
         self.daemon_controller.statusChanged.connect(self._on_daemon_status)
+        self.daemon_controller.storageError.connect(self._on_storage_error)
         self._render_timer = QTimer(self)
         self._render_timer.setInterval(max(50, int(self.settings.get_setting("ui_refresh_ms", "100"))))
         self._render_timer.timeout.connect(self._flush_indicators)
         self._render_timer.timeout.connect(self._render_charts)
         self._render_timer.start()
+
+    @Slot(result=bool)
+    def shouldOpenFirstSetup(self) -> bool:
+        return (
+            not self.telemetry_repository.configured
+            and self.settings.get_setting("setup_completed") != "true"
+            and self.settings.get_setting("nr_address") == "127.0.0.1"
+            and self.settings.get_setting("nr_port") == "1880"
+            and not self.settings.list_locations()
+        )
+
+    @Slot()
+    def finishFirstSetup(self) -> None:
+        self.settings.set_setting("setup_completed", "true")
+
+    @Slot(result="QVariantMap")
+    def setupSoftware(self) -> dict[str, bool]:
+        return {
+            "node": shutil.which("node") is not None,
+            "nodeRed": shutil.which("node-red") is not None,
+            "influx": shutil.which("influxd") is not None,
+        }
+
+    @Slot(result=str)
+    def actualDataPath(self) -> str:
+        return str(self.paths.data_dir)
+
+    @Slot(str, str, result=str)
+    def configureSetupNodeRed(self, address: str, port: str) -> str:
+        address, port = address.strip(), port.strip()
+        try:
+            validate_node_red(address, port)
+        except ConfigurationError as exc:
+            return str(exc)
+        self.saveNodeRedConfig(address, port)
+        return ""
+
+    @Slot(str, str, result=str)
+    def testSetupNodeRed(self, address: str, port: str) -> str:
+        address, port = address.strip(), port.strip()
+        try:
+            validate_node_red(address, port)
+        except ConfigurationError as exc:
+            return str(exc)
+        if address == "::1":
+            address = "[::1]"
+        url = QUrl(address if "://" in address else f"http://{address}")
+        url.setPort(int(port))
+        request = QNetworkRequest(url)
+        request.setTransferTimeout(5_000)
+        reply = self._otac_network.head(request)
+
+        def finish() -> None:
+            code = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            if code is None or code >= 500:
+                self.setupNodeRedTestFinished.emit(False, "Could not reach the Node-RED editor at this address.")
+            elif code in (401, 403):
+                self.setupNodeRedTestFinished.emit(True, "The server is reachable and requires sign-in.")
+            elif 200 <= code < 400:
+                self.setupNodeRedTestFinished.emit(True, "The Node-RED editor address responded.")
+            else:
+                self.setupNodeRedTestFinished.emit(False, f"The editor address returned HTTP {code}.")
+            reply.deleteLater()
+
+        reply.finished.connect(finish)
+        return ""
+
+    @Slot(str, result=str)
+    def exportConfiguration(self, url: str) -> str:
+        try:
+            destination = Path(self._normalise_path(url))
+            if destination.suffix.lower() != ".json" or destination.resolve() == self.paths.influx_config.resolve():
+                return "Choose a separate .json file for the exported configuration."
+            details = self.influxConnectionDetails()
+            target = {key: str(details[key]) for key in ("url", "org", "bucket")}
+            export_configuration(
+                self.settings, destination, target if all(target.values()) else None,
+            )
+        except (ConfigurationError, OSError, ValueError) as exc:
+            return str(exc)
+        return ""
+
+    @Slot(str, result=str)
+    def importConfiguration(self, url: str) -> str:
+        try:
+            import_configuration(self.settings, Path(self._normalise_path(url)))
+        except (ConfigurationError, OSError, sqlite3.Error) as exc:
+            return str(exc)
+        self._refresh_sensor_mapping()
+        self._render_timer.setInterval(max(50, int(self.settings.get_setting("ui_refresh_ms", "100"))))
+        self.nodeRedConfigChanged.emit()
+        self.locationAdded.emit()
+        self.sensorAdded.emit()
+        self.configurationImported.emit()
+        if self.settings.get_setting("data_gathering", "true") == "true" and self.influxConfigured:
+            self.daemon_controller.startCollection()
+        else:
+            self.daemon_controller.pauseCollection()
+        return ""
+
+    @Property(bool, notify=legacyImportChanged)
+    def legacyImportActive(self) -> bool:
+        return self._legacy_import_active
+
+    @Property(str, notify=legacyImportChanged)
+    def legacyImportStatus(self) -> str:
+        return self._legacy_import_status
+
+    @Property(str, notify=legacyImportChanged)
+    def legacyImportFilename(self) -> str:
+        return self._legacy_import_filename
+
+    @Slot(str)
+    def startLegacyImport(self, url: str) -> None:
+        if self._legacy_import_active or self._influx_restart_required or not self.telemetry_repository.configured:
+            return
+        source = Path(self._normalise_path(url))
+        self._legacy_import_cancel.clear()
+        self._legacy_import_active = True
+        self._legacy_import_filename = source.name
+        self._legacy_import_status = "Preparing the SQLite snapshot…"
+        self.legacyImportChanged.emit()
+        self.legacyImportNotification.emit("SQLite import started", source.name, "info")
+        job = self._legacy_import_executor.submit(
+            import_legacy_telemetry, source, self.telemetry_repository,
+            status=self._legacyImportProgress.emit,
+            cancelled=self._legacy_import_cancel.is_set,
+        )
+
+        def finished(result: Future[int]) -> None:
+            try:
+                imported = result.result()
+            except CancelledError:
+                self._legacyImportFinished.emit("Import cancelled. You can retry with the same snapshot.", "cancelled")
+            except TelemetryStorageError as exc:
+                self._legacyImportFinished.emit(str(exc), "error")
+            except Exception:
+                LOGGER.exception("Legacy telemetry import failed")
+                self._legacyImportFinished.emit("Could not import this SQLite telemetry file.", "error")
+            else:
+                self._legacyImportFinished.emit(
+                    f"Import complete. {imported:,} readings acknowledged by InfluxDB.", "success",
+                )
+
+        job.add_done_callback(finished)
+
+    @Slot()
+    def cancelLegacyImport(self) -> None:
+        self._legacy_import_cancel.set()
+
+    @Slot(str)
+    def _update_legacy_import(self, status: str) -> None:
+        self._legacy_import_status = status
+        self.legacyImportChanged.emit()
+
+    @Slot(str, str)
+    def _finish_legacy_import(self, status: str, outcome: str) -> None:
+        self._legacy_import_active = False
+        self._legacy_import_status = status
+        self.legacyImportChanged.emit()
+        title, tone = {
+            "success": ("SQLite import complete", "success"),
+            "cancelled": ("SQLite import cancelled", "info"),
+            "error": ("SQLite import failed", "error"),
+        }[outcome]
+        self.legacyImportNotification.emit(title, f"{self._legacy_import_filename}\n{status}", tone)
 
     @Slot(result=str)
     def getDbPath(self) -> str:
@@ -150,13 +381,113 @@ class BackendController(QObject):
                 return str(Path(requested).expanduser())
         return str(self.paths.data_dir)
 
-    @Slot(result=str)
-    def getTelemetryDbPath(self) -> str:
-        return str(Path(self.getDbPath()) / "telemetry.db")
+    @Property(bool, notify=influxSettingsChanged)
+    def influxConfigured(self) -> bool:
+        return self.telemetry_repository.configured
+
+    @Property(bool, notify=influxSettingsChanged)
+    def influxRestartRequired(self) -> bool:
+        return self._influx_restart_required
+
+    @Slot(result="QVariantMap")
+    def influxConnectionDetails(self) -> dict[str, object]:
+        config = self._influx_environment
+        error = ""
+        try:
+            if config is None:
+                config = load_influx_connection(self.paths.influx_config)
+            if config is not None:
+                config.validate()
+        except ConfigurationError as exc:
+            config, error = None, str(exc)
+        return {
+            "url": config.url if config else self.settings.get_setting("influx_url_hint"),
+            "org": config.org if config else self.settings.get_setting("influx_org_hint"),
+            "bucket": config.bucket if config else self.settings.get_setting("influx_bucket_hint"),
+            "hasToken": config is not None,
+            "managed": self._influx_environment is not None,
+            "error": error,
+        }
+
+    def _proposed_influx_connection(self, url: str, org: str, bucket: str, token: str) -> InfluxConnection:
+        if self._influx_environment is not None:
+            # A complete environment configuration stays authoritative.
+            return self._influx_environment
+        url, org, bucket, token = (value.strip() for value in (url, org, bucket, token))
+        if not token:
+            prior = load_influx_connection(self.paths.influx_config)
+            if prior is not None and (url, org, bucket) == (prior.url, prior.org, prior.bucket):
+                token = prior.token
+        config = InfluxConnection(url, org, bucket, token)
+        config.validate()
+        return config
+
+    @Slot(str, str, str, str, result="QVariantMap")
+    def testInfluxConnection(self, url: str, org: str, bucket: str, token: str) -> dict[str, object]:
+        if self._influx_test is not None and not self._influx_test.done():
+            return {"error": "A connection test is already running."}
+        try:
+            candidate = self._proposed_influx_connection(url, org, bucket, token)
+        except ConfigurationError as exc:
+            return {"error": str(exc)}
+
+        self._influx_test_request += 1
+        request = self._influx_test_request
+        self._influx_test = self._influx_test_executor.submit(
+            InfluxTelemetryRepository(candidate).test_connection
+        )
+
+        def finished(job: Future[None]) -> None:
+            if job.cancelled():
+                return
+            try:
+                job.result()
+            except (ConfigurationError, TelemetryStorageError) as exc:
+                self.influxTestFinished.emit(request, False, str(exc))
+            except Exception:
+                self.influxTestFinished.emit(request, False, "Could not test the InfluxDB connection.")
+            else:
+                self.influxTestFinished.emit(request, True, "")
+
+        self._influx_test.add_done_callback(finished)
+        return {"request": request}
+
+    @Slot(str, str, str, str, result=str)
+    def saveInfluxConnection(self, url: str, org: str, bucket: str, token: str) -> str:
+        if self._influx_environment is not None:
+            return "The SEAM_INFLUX environment variables manage this connection."
+        try:
+            candidate = self._proposed_influx_connection(url, org, bucket, token)
+            save_influx_connection(self.paths.influx_config, candidate)
+        except ConfigurationError as exc:
+            return str(exc)
+        except OSError:
+            return "Could not save the InfluxDB settings in the application data directory."
+
+        if not self.telemetry_repository.configured:
+            self.telemetry_repository.configure_initial_connection(candidate)
+            if self.settings.get_setting("data_gathering", "true") == "true":
+                self.daemon_controller.startCollection()
+        self._influx_restart_required = not self.telemetry_repository.uses_connection(candidate)
+        self.influxSettingsChanged.emit()
+        return ""
 
     @Slot()
     def openDbFolder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.getDbPath()))
+
+    @Slot(str, bool, result=str)
+    def chooseTelemetryPath(self, title: str, folder: bool) -> str:
+        from PySide6.QtWidgets import QFileDialog
+
+        if folder:
+            selected = QFileDialog.getExistingDirectory(None, title, self.getDbPath())
+        else:
+            selected, _ = QFileDialog.getOpenFileName(
+                None, title, self._history_archive_path or self.getDbPath(),
+                self.tr("SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)"),
+            )
+        return QUrl.fromLocalFile(selected).toString() if selected else ""
 
     @Slot(str)
     def setDbFolder(self, folder_url: str) -> None:
@@ -176,7 +507,7 @@ class BackendController(QObject):
             else:
                 message = (
                     "The new database folder is saved. Restart SEAM to activate it; "
-                    "the settings and telemetry databases will be copied safely if they are not already there."
+                    "the settings database and any legacy telemetry file will be copied safely if needed."
                 )
             self.notificationRaised.emit("Database location", message)
         except (OSError, RuntimeError, ValueError) as exc:
@@ -186,9 +517,13 @@ class BackendController(QObject):
     def stopServices(self) -> None:
         self._history_cancel.set()
         self._stop_export.set()
+        self._legacy_import_cancel.set()
+        self._legacy_import_executor.shutdown(wait=True, cancel_futures=True)
+        self._influx_test_executor.shutdown(wait=True, cancel_futures=True)
+        self._history_executor.shutdown(wait=True, cancel_futures=True)
+        self._archive_history_executor.shutdown(wait=True, cancel_futures=True)
         self._export_executor.shutdown(wait=True, cancel_futures=True)
         self.daemon_controller.close()
-        self.telemetry_repository.close()
 
     @Slot(str, str, result=str)
     def getSetting(self, key: str, default_val: str = "") -> str:
@@ -655,6 +990,165 @@ class BackendController(QObject):
             {"metric": "", "path": websocket_endpoint},
         ])
 
+    @Slot(str, result="QStringList")
+    def chooseNodeRedUpload(self, mode: str) -> list[str]:
+        if mode == "multiple":
+            paths, _ = QFileDialog.getOpenFileNames(None, "Choose files for Node-RED", "", "All files (*)")
+            return paths
+        if mode == "folder":
+            path = QFileDialog.getExistingDirectory(None, "Choose a folder for Node-RED")
+        elif mode == "save":
+            path, _ = QFileDialog.getSaveFileName(None, "Save file from Node-RED")
+        else:
+            path, _ = QFileDialog.getOpenFileName(None, "Choose a file for Node-RED", "", "All files (*)")
+        return [path] if path else []
+
+    @Slot(str, result="QVariantMap")
+    def chooseNodeRedDownload(self, suggested_name: str) -> dict[str, str]:
+        directory = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        name = Path(suggested_name.replace("\\", "/")).name or "flows.json"
+        default_path = str((Path(directory) if directory else Path.home()) / name)
+        selected, _ = QFileDialog.getSaveFileName(None, "Save file from Node-RED", default_path)
+        if not selected:
+            return {}
+        path = Path(selected)
+        return {"directory": str(path.parent), "name": path.name}
+
+    @Slot(str, result=str)
+    def beanAirRoutePath(self, address: str) -> str:
+        try:
+            return beanair_route_path(address)
+        except ConfigurationError:
+            return ""
+
+    @Slot(str, str, bool, str, "QVariantList", result=int)
+    def provisionBeanAirRoute(
+        self, device_id: str, sensor_name: str, editing: bool, profile: str, streams: list[dict[str, str]]
+    ) -> int:
+        self._beanair_route_request += 1
+        request_id = self._beanair_route_request
+        try:
+            device = beanair_mac(device_id)
+            self.settings._validate_identifier(sensor_name, "sensor name")
+            path = beanair_route_path(device)
+            existing = self.settings.get_sensor(sensor_name)
+            if (existing is not None) != editing:
+                raise ConfigurationError("Check the sensor name before creating its route.")
+            if self._bean_acquisition(profile, "streaming") != "streaming":
+                raise ConfigurationError("Choose a BeanDevice Streaming profile to create a route.")
+            routes = self._sensor_routes(streams)
+            routes[""] = path
+            self.settings.validate_sensor_routes(sensor_name, profile, routes, "streaming")
+            for sensor in self.settings.list_sensors():
+                if sensor.name == sensor_name:
+                    continue
+                try:
+                    other_device = beanair_mac(sensor.device_id)
+                except ConfigurationError:
+                    other_device = sensor.device_id
+                if other_device == device:
+                    raise ConfigurationError("This MAC address is already assigned to another sensor.")
+
+            address = self.settings.get_setting("nr_address", "127.0.0.1")
+            if address == "::1":
+                address = "[::1]"
+            url = QUrl(address if "://" in address else f"http://{address}")
+            if url.scheme() in {"ws", "wss"}:
+                url.setScheme("https" if url.scheme() == "wss" else "http")
+            port_text = self.settings.get_setting("nr_port", "1880")
+            port = int(port_text) if re.fullmatch(r"[0-9]{1,5}", port_text) else 0
+            if (
+                not url.isValid() or not url.host() or url.userInfo()
+                or url.scheme() not in {"http", "https"} or not 1 <= port <= 65535
+            ):
+                raise ConfigurationError("Configure the Node-RED editor address first.")
+            endpoint = QUrl()
+            endpoint.setScheme(url.scheme())
+            endpoint.setHost(url.host())
+            endpoint.setPort(port)
+            endpoint.setPath(url.path().rstrip("/") + "/flows")
+            url = endpoint
+            token = os.environ.get("SEAM_NODE_RED_ADMIN_TOKEN", "").strip()
+            if token and url.scheme() != "https" and url.host().lower() not in {"localhost", "127.0.0.1", "::1"}:
+                raise ConfigurationError("Use HTTPS for a remote Node-RED editor when sending an Admin API token.")
+            if any(not 33 <= ord(char) <= 126 for char in token):
+                raise ConfigurationError("The Node-RED Admin API token has invalid characters.")
+        except (ConfigurationError, ValueError) as exc:
+            message = str(exc)
+            QTimer.singleShot(0, lambda: self.beanAirRouteReady.emit(request_id, "", "", message))
+            return request_id
+
+        request = QNetworkRequest(url)
+        request.setRawHeader(b"Node-RED-API-Version", b"v2")
+        request.setRawHeader(b"Node-RED-Deployment-Type", b"nodes")
+        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
+        request.setTransferTimeout(8_000)
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
+        if token:
+            request.setRawHeader(b"Authorization", f"Bearer {token}".encode("ascii"))
+
+        def finish(message: str = "") -> None:
+            self.beanAirRouteReady.emit(request_id, device, path, message)
+
+        def status_error(code: object) -> str:
+            if code in (401, 403):
+                return "Node-RED denied Admin API access. Set SEAM_NODE_RED_ADMIN_TOKEN with flows.read and flows.write."
+            if code is None:
+                return "Could not connect to the configured Node-RED Admin API."
+            return f"Node-RED Admin API returned HTTP {code}."
+
+        def read_flows(retry: bool) -> None:
+            reply = self._otac_network.get(request)
+
+            def loaded() -> None:
+                status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+                body = bytes(reply.readAll().data())
+                reply.deleteLater()
+                if status != 200:
+                    finish(status_error(status))
+                    return
+                try:
+                    data = json.loads(body)
+                    if (
+                        not isinstance(data, dict) or not isinstance(data.get("rev"), str) or not data["rev"]
+                        or not isinstance(data.get("flows"), list)
+                        or not all(isinstance(node, dict) for node in data["flows"])
+                    ):
+                        raise ConfigurationError("Node-RED did not return a versioned flow configuration.")
+                    updated = provision_beanair_flow(data["flows"], device)
+                except ConfigurationError as exc:
+                    finish(str(exc))
+                    return
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    finish("Node-RED did not return a valid flow configuration.")
+                    return
+                if updated is None:
+                    finish()
+                    return
+                deployment = self._otac_network.post(
+                    request, json.dumps({"rev": data["rev"], "flows": updated}).encode(),
+                )
+
+                def deployed() -> None:
+                    code = deployment.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+                    deployment.deleteLater()
+                    if code in (200, 204):
+                        finish()
+                    elif code == 409 and retry:
+                        read_flows(False)
+                    elif code == 409:
+                        finish("The Node-RED flows changed during setup. Try again after the other deployment completes.")
+                    else:
+                        finish(status_error(code))
+
+                deployment.finished.connect(deployed)
+
+            reply.finished.connect(loaded)
+
+        read_flows(True)
+        return request_id
+
     @Slot(result="QVariantMap")
     def sensorProfiles(self) -> dict[str, object]:
         return {profile: list(metrics) for profile, (_, metrics) in SENSOR_PROFILES.items()}
@@ -676,6 +1170,11 @@ class BackendController(QObject):
                 raise ValueError(f"Duplicate metric name: {metric!r}")
             routes[metric] = stream["path"]
         return routes
+
+    @staticmethod
+    def _sensor_units(streams: list[dict[str, str]]) -> dict[str, str] | None:
+        units = {stream["metric"].strip(): stream["unit"].strip() for stream in streams if "unit" in stream}
+        return units or None
 
     @Slot(str, str, str, str, str, "QVariantList", result=bool)
     @Slot(str, str, str, str, str, "QVariantList", str, result=bool)
@@ -704,7 +1203,11 @@ class BackendController(QObject):
                 latitude=_DEFAULT_LAT,
                 longitude=_DEFAULT_LON,
             )
-            success = self.settings.save_sensor(record, profile=profile, routes=routes, create_only=True)
+            success = self.settings.save_sensor(
+                record, profile=profile, routes=routes,
+                units=self._sensor_units(streams),
+                create_only=True,
+            )
             self._refresh_sensor_mapping()
             self.sensorAdded.emit()
             self.daemon_controller.reloadSettings()
@@ -859,11 +1362,13 @@ class BackendController(QObject):
                         sample_rate=sensor.sample_rate if profile == sensor.profile else (250 if profile == "nemosense" else 0),
                         trigger_mode=trigger_mode),
                 old_name=name, profile=profile, routes=self._sensor_routes(streams),
+                units=self._sensor_units(streams),
             )
             if not success:
                 return False
             if sensor.device_id != device_id:
                 self._latest_values.pop(name, None)
+                self._live_metric_units.pop(name, None)
             self._refresh_sensor_mapping()
             self.sensorAdded.emit()
             self.daemon_controller.reloadSettings()
@@ -905,6 +1410,7 @@ class BackendController(QObject):
             "gnss_lat": sensor.latitude,
             "gnss_lon": sensor.longitude,
         }
+        include_history = include_history and self.telemetry_repository.configured
         latest = self.telemetry_repository.latest_values(sensor.device_id, 500) if include_history else ()
         values = {point.metric_name: point.value for point in latest}
         values.update(self._latest_values.get(name, {}))
@@ -919,10 +1425,12 @@ class BackendController(QObject):
             data["roll"] = data["ACC/ROLL"]
         data["active_metrics"] = list(self.telemetry_repository.list_metrics(sensor.device_id)) if include_history else []
         routes = self.settings.get_sensor_streams(sensor)
+        units = self.settings.get_sensor_metric_units(sensor.name)
         streams = [
             {
                 "metric": metric,
                 "path": path,
+                "unit": units.get(metric, ""),
                 "connected": self.daemon_controller.isEndpointConnected(path),
                 "value": values.get(metric),
             }
@@ -951,19 +1459,10 @@ class BackendController(QObject):
     @Slot(str)
     def deleteSensor(self, name: str) -> None:
         self.settings.delete_sensor(name)
+        self._live_metric_units.pop(name, None)
         self._refresh_sensor_mapping()
         self.sensorAdded.emit()
         self.daemon_controller.reloadSettings()
-
-    @Slot()
-    def purgeOldData(self) -> None:
-        try:
-            retention_days = int(self.settings.get_setting("retention_days", "365"))
-            if retention_days > 0:
-                cutoff = time.time_ns() - retention_days * 86_400 * 1_000_000_000
-                self.telemetry_repository.purge_before(cutoff)
-        except Exception as exc:
-            self.notificationRaised.emit("Retention error", str(exc))
 
     @Slot(str, float, float, result=bool)
     def exportData(self, filepath: str, start_time: float, end_time: float) -> bool:
@@ -1063,16 +1562,46 @@ class BackendController(QObject):
             self._history_cancel.set()
             self._render_charts()
 
+    @Property(str, notify=historyArchiveChanged)
+    def historyArchiveUrl(self) -> str:
+        return QUrl.fromLocalFile(self._history_archive_path).toString() if self._history_archive_path else ""
+
+    @Property(str, notify=historyArchiveChanged)
+    def historyArchiveName(self) -> str:
+        return Path(self._history_archive_path).name if self._history_archive_path else ""
+
+    @Slot(str)
+    def setHistoryArchive(self, url: str) -> None:
+        if url and not QUrl(url).isLocalFile():
+            return
+        path = QUrl(url).toLocalFile() if url else ""
+        if path != self._history_archive_path:
+            self.settings.set_setting("history_archive_path", path)
+            self._history_archive_path = path
+            self._history_cancel.set()
+            if self._history_metrics_job is not None:
+                self._history_metrics_job.cancel()
+            self.historyArchiveChanged.emit()
+
+    def _history_source(self) -> InfluxTelemetryRepository | SQLiteTelemetryRepository:
+        if self._history_archive_path:
+            return SQLiteTelemetryRepository(Path(self._history_archive_path), read_only=True)
+        return self.telemetry_repository
+
     @Slot(str, result=int)
     def requestHistoryMetrics(self, sensor_name: str) -> int:
+        repository = self._history_source()
+        if isinstance(repository, InfluxTelemetryRepository) and not repository.configured:
+            return 0
         self._history_metrics_request += 1
         request = self._history_metrics_request
         if self._history_metrics_job is not None:
             self._history_metrics_job.cancel()
         device_id = self._sensor_to_device.get(sensor_name, sensor_name)
-        self._history_metrics_job = self._history_executor.submit(
-            lambda: list(self.telemetry_repository.list_metrics(device_id))
+        executor = (
+            self._archive_history_executor if isinstance(repository, SQLiteTelemetryRepository) else self._history_executor
         )
+        self._history_metrics_job = executor.submit(lambda: list(repository.list_metrics(device_id)))
 
         def finished(job: Future[list[str]]) -> None:
             if job.cancelled():
@@ -1116,15 +1645,20 @@ class BackendController(QObject):
 
     @Slot(str, str, float, float, str, result=bool)
     @Slot(str, str, float, float, str, float, result=bool)
+    @Slot(str, str, float, float, str, float, str, result=bool)
     def exportHistoryRange(
         self, filepath: str, sensor_name: str, start_ms: float, end_ms: float, file_format: str,
-        offset_ms: float = 0,
+        offset_ms: float = 0, archive_url: str = "",
     ) -> bool:
+        archive_path = QUrl(archive_url).toLocalFile() if archive_url else ""
+        if archive_url and not archive_path:
+            return False
+        archive = SQLiteTelemetryRepository(Path(archive_path), read_only=True) if archive_path else None
         return self._export(
             filepath, self._sensor_to_device.get(sensor_name, sensor_name), 0, 0, file_format,
             bounds_ns=((int(start_ms) - int(offset_ms)) * 1_000_000,
                        (int(end_ms) - int(offset_ms)) * 1_000_000 + 999_999),
-            sensor_name=sensor_name,
+            sensor_name=sensor_name, archive=archive,
         )
 
     def _request_history(
@@ -1137,58 +1671,59 @@ class BackendController(QObject):
         request = self._history_request
         if self._history_job is not None:
             self._history_job.cancel()
+        repository = self._history_source()
+        archive = repository if isinstance(repository, SQLiteTelemetryRepository) else None
+        if archive is None and not self.telemetry_repository.configured:
+            self._historyCompleted.emit(request, [{"empty": True, "error": True, "hint": INFLUX_SETUP_REQUIRED}])
+            return request
         device_id = self._sensor_to_device.get(sensor_name, sensor_name)
         sensor = self.settings.get_sensor(sensor_name)
         sensor_profile = sensor.profile if sensor is not None else ""
         selected = metrics.split(",")[:3]
         queued_at = time.perf_counter()
+        live_clock = self._live_clock_samples.get(device_id) if sensor_profile == "nemosense" else None
 
         def load() -> list[dict[str, object]]:
             started_at = time.perf_counter()
-            reported = 0
-            results = []
-            display_offset_ms = offset_ms
-            if not selection and sensor_profile == "nemosense":
-                latest = self.telemetry_repository.latest_values(device_id, 2_000)
-                clock_points = [point for point in latest if point.metric_name in selected] or latest
-                display_offset_ms = nemosense_clock_offset_ms(
-                    (point.timestamp_ns, point.received_timestamp_ns) for point in clock_points
-                )
-            shift_ns = display_offset_ms * 1_000_000
-            effective_start_ns = max(1, start_ns - shift_ns) if start_ns else 0
-            effective_end_ns = max(1, end_ns - shift_ns) if end_ns else 0
-            for index, metric in enumerate(selected):
-                def progress(percent: int) -> None:
-                    nonlocal reported
-                    overall = min(99, (index * 100 + percent) // len(selected))
-                    if overall > reported and not cancel.is_set():
-                        reported = overall
-                        self._historyProgress.emit(request, overall)
 
-                metric_started = time.perf_counter()
-                series_result = self._history_series(
-                    device_id, metric, effective_start_ns, effective_end_ns,
-                    cancel, progress, sensor_profile, selection=selection, offset_ms=display_offset_ms,
+            def progress(percent: int) -> None:
+                if not cancel.is_set():
+                    self._historyProgress.emit(request, percent)
+
+            if archive is not None:
+                archive.validate_history_archive()
+            archive_clock = live_clock
+            if archive is not None and not selection and sensor_profile == "nemosense":
+                candidates = {alias for metric in selected for alias in self._history_aliases(metric)}
+                readings = archive.latest_values(device_id)
+                matching = [point for point in readings if point.metric_name in candidates] or readings
+                newest = max(matching, key=lambda point: (point.received_timestamp_ns, point.timestamp_ns), default=None)
+                archive_clock = (newest.timestamp_ns, newest.received_timestamp_ns) if newest else (0, 0)
+            display_offset_ms = offset_ms
+            if selection:
+                shift_ns = offset_ms * 1_000_000
+                results = self._history_selection(
+                    repository, device_id, selected, max(1, start_ns - shift_ns), max(1, end_ns - shift_ns),
+                    cancel, sensor_profile, offset_ms, progress,
                 )
-                series_result.update({
+            else:
+                display_offset_ms, results = self._history_overview(
+                    repository, device_id, sensor_profile, selected, start_ns, end_ns, archive_clock, cancel, progress,
+                )
+            for result in results:
+                result.update({
                     "rangeStartMs": start_ns // 1_000_000 if start_ns else None,
                     "rangeEndMs": end_ns // 1_000_000 if end_ns else None,
                     "clockOffsetMs": display_offset_ms,
                 })
-                results.append(series_result)
-                LOGGER.debug(
-                    "History request %s metric %s returned %s points in %.3fs",
-                    request, metric, series_result.get("count", 0),
-                    time.perf_counter() - metric_started,
-                )
-                progress(100)
             LOGGER.debug(
-                "History request %s waited %.3fs and sampled %d series in %.3fs",
+                "History request %s waited %.3fs and loaded %d series in %.3fs",
                 request, started_at - queued_at, len(results), time.perf_counter() - started_at,
             )
             return results
 
-        self._history_job = self._history_executor.submit(load)
+        executor = self._archive_history_executor if archive is not None else self._history_executor
+        self._history_job = executor.submit(load)
 
         def finished(job: Future[list[dict[str, object]]]) -> None:
             if job.cancelled():
@@ -1197,10 +1732,20 @@ class BackendController(QObject):
                 result = job.result()
             except CancelledError:
                 return
+            except TelemetryStorageError as exc:
+                if cancel.is_set():
+                    return
+                LOGGER.warning("History query failed: %s", exc)
+                result = [{"empty": True, "error": True, "hint": str(exc)}]
+            except sqlite3.Error:
+                if cancel.is_set():
+                    return
+                result = [{"empty": True, "error": True, "hint": "Could not read this SQLite telemetry archive."}]
             except Exception:
                 LOGGER.exception("History query failed")
                 result = [{"empty": True, "error": True, "hint": "History could not be loaded."}]
-            self._historyCompleted.emit(request, result)
+            if not cancel.is_set():
+                self._historyCompleted.emit(request, result)
 
         self._history_job.add_done_callback(finished)
         return request
@@ -1209,43 +1754,103 @@ class BackendController(QObject):
     def setHistoryPoints(self, series: QXYSeries, points: list[list[float]]) -> None:
         series.replace([QPointF(x, y) for x, y in points])
 
-    def _history_series(
-        self, device_id: str, metric: str, start_ns: int, end_ns: int, cancel: Event | None = None,
-        progress: Callable[[int], None] | None = None, sensor_profile: str = "",
-        *, selection: bool = False, offset_ms: int = 0,
-    ) -> dict[str, object]:
-        aliases = {
+    @staticmethod
+    def _history_aliases(metric: str) -> tuple[str, ...]:
+        return {
             "BATTERY": ("BATTERY", "BAT_FUEL_GAUGE_REPSOC"),
             "CELLULAR_RSSI": ("CELLULAR_RSSI", "SIGNAL", "RSSI"),
         }.get(metric, (metric,))
-        points = []
-        actual_metric = metric
-        for candidate in aliases:
+
+    def _history_overview(
+        self, repository: InfluxTelemetryRepository | SQLiteTelemetryRepository, device_id: str,
+        sensor_profile: str, selected: list[str], start_ns: int, end_ns: int,
+        live_clock: tuple[int, int] | None, cancel: Event, progress: Callable[[int], None],
+    ) -> tuple[int, list[dict[str, object]]]:
+        thresholds = {
+            alias: history_outage_threshold_seconds(sensor_profile, metric)
+            for metric in selected for alias in self._history_aliases(metric)
+        }
+
+        def fetch(offset: int) -> dict[str, HistoryPreview]:
+            shift = offset * 1_000_000
             query = HistoricalQuery(
-                start_timestamp_ns=start_ns,
-                end_timestamp_ns=end_ns,
-                device_id=device_id,
-                metric_name=candidate,
-                max_points=_HISTORY_POINT_LIMIT,
+                start_timestamp_ns=max(1, start_ns - shift) if start_ns else 0,
+                end_timestamp_ns=max(1, end_ns - shift) if end_ns else 0,
+                device_id=device_id, max_points=_HISTORY_POINT_LIMIT,
             )
-            gaps: list[tuple[int, int]] = []
-            outage_threshold = history_outage_threshold_seconds(sensor_profile, metric)
-            sampled = not selection
-            if selection:
-                points = self.telemetry_repository.read_history_selection(query, cancel)
-                sampled = len(points) > query.max_points
-            if sampled:
-                points = self.telemetry_repository.sample_history(
-                    query, cancel, progress, gaps,
-                    outage_threshold_seconds=outage_threshold,
-                )
+            return repository.sample_history_group(
+                query, tuple(thresholds), thresholds, cancel, progress,
+            )
+
+        offset = 0
+        if sensor_profile == "nemosense":
+            if live_clock is not None:
+                offset = nemosense_clock_offset_ms((live_clock,))
             else:
-                threshold_ns = int(outage_threshold * 1_000_000_000)
-                gaps = [(left[0], right[0]) for left, right in pairwise(points)
-                        if right[0] - left[0] >= threshold_ns]
-            if points:
-                actual_metric = candidate
-                break
+                offset = self._history_clock_offsets.get(device_id, 0)
+        previews = fetch(offset)
+        if sensor_profile == "nemosense" and live_clock is None and previews and not offset:
+            estimate = nemosense_clock_offset_ms(preview.clock_sample for preview in previews.values())
+            if estimate:
+                self._history_clock_offsets[device_id] = estimate
+                if start_ns or end_ns:
+                    previews = fetch(estimate)
+                offset = estimate
+
+        results = []
+        for metric in selected:
+            actual = next((alias for alias in self._history_aliases(metric) if alias in previews), metric)
+            preview = previews.get(actual)
+            results.append(self._format_history_series(
+                metric, actual, preview.points if preview else [], preview.gaps if preview else [], True, offset,
+            ))
+        return offset, results
+
+    def _history_selection(
+        self, repository: InfluxTelemetryRepository | SQLiteTelemetryRepository, device_id: str,
+        selected: list[str], start_ns: int, end_ns: int,
+        cancel: Event, sensor_profile: str, offset_ms: int, progress: Callable[[int], None],
+    ) -> list[dict[str, object]]:
+        thresholds = {
+            alias: history_outage_threshold_seconds(sensor_profile, metric)
+            for metric in selected for alias in self._history_aliases(metric)
+        }
+        query = HistoricalQuery(
+            start_timestamp_ns=start_ns, end_timestamp_ns=end_ns, device_id=device_id,
+            max_points=_HISTORY_POINT_LIMIT,
+        )
+        exact = repository.read_history_selection_group(query, tuple(thresholds), cancel)
+        to_sample = {metric: thresholds[metric] for metric, points in exact.items() if points is None}
+        previews = (
+            repository.sample_history_group(query, tuple(to_sample), to_sample, cancel, progress)
+            if to_sample else {}
+        )
+
+        results = []
+        for metric in selected:
+            for candidate in self._history_aliases(metric):
+                preview = previews.get(candidate)
+                if preview is not None:
+                    results.append(self._format_history_series(
+                        metric, candidate, preview.points, preview.gaps, True, offset_ms,
+                    ))
+                    break
+                points = exact.get(candidate)
+                if points:
+                    threshold_ns = int(thresholds[candidate] * 1_000_000_000)
+                    gaps = [(left[0], right[0]) for left, right in pairwise(points)
+                            if right[0] - left[0] >= threshold_ns]
+                    results.append(self._format_history_series(metric, candidate, points, gaps, False, offset_ms))
+                    break
+            else:
+                results.append(self._format_history_series(metric, metric, [], [], False, offset_ms))
+        return results
+
+    @staticmethod
+    def _format_history_series(
+        metric: str, actual_metric: str, points: list[tuple[int, float]],
+        gaps: list[tuple[int, int]], sampled: bool, offset_ms: int,
+    ) -> dict[str, object]:
         if not points:
             return {
                 "count": 0,
@@ -1269,6 +1874,10 @@ class BackendController(QObject):
             "maxY": max(values),
         }
 
+    @Slot(str, result="QVariantMap")
+    def liveMetricUnits(self, sensor_name: str) -> dict[str, str]:
+        return dict(self._live_metric_units.get(sensor_name, {}))
+
     @Slot("QVariant")
     def _on_telemetry_batch(self, payload: object) -> None:
         if not isinstance(payload, dict):
@@ -1287,7 +1896,14 @@ class BackendController(QObject):
             metric = str(raw.get("metric_name", ""))
             value = raw.get("value")
             timestamp_ns = int(raw.get("timestamp_ns", time.time_ns()))
+            received = raw.get("received_timestamp_ns")
+            if isinstance(received, int) and self._sensor_profiles.get(sensor_name) == "nemosense":
+                previous = self._live_clock_samples.get(device_id, (0, 0))
+                if (received, timestamp_ns) > (previous[1], previous[0]):
+                    self._live_clock_samples[device_id] = (timestamp_ns, received)
             indicator_batches[sensor_name][metric] = value
+            if self._sensor_profiles.get(sensor_name) not in {None, "nemosense"}:
+                self._live_metric_units[sensor_name][metric] = str(raw.get("unit") or "")
             if metric in _CHART_METRICS and isinstance(value, (int, float)) and not isinstance(value, bool):
                 buffers = self._buffers.get(sensor_name)
                 if buffers is None:
@@ -1319,6 +1935,10 @@ class BackendController(QObject):
         pending, self._pending_indicators = self._pending_indicators, defaultdict(dict)
         for indicators in pending.values():
             self.indicatorsUpdated.emit(indicators)
+
+    @Slot(str)
+    def _on_storage_error(self, message: str) -> None:
+        self.notificationRaised.emit("Telemetry storage", message)
 
     @Slot("QVariant")
     def _on_daemon_status(self, status: object) -> None:
@@ -1396,12 +2016,16 @@ class BackendController(QObject):
         self, filepath: str, device_id: str | None, start_time: float, end_time: float,
         file_format: str = "csv", *, include_end_second: bool = False,
         bounds_ns: tuple[int, int] | None = None,
-        sensor_name: str = "",
+        sensor_name: str = "", archive: SQLiteTelemetryRepository | None = None,
     ) -> bool:
+        if archive is None and not self.telemetry_repository.configured:
+            self.notificationRaised.emit("Telemetry storage", INFLUX_SETUP_REQUIRED)
+            return False
+        service = TelemetryQueryService(archive) if archive is not None else self.query_service
         writers = {
-            "csv": self.query_service.export_csv,
-            "xlsx": self.query_service.export_xlsx,
-            "zip": self.query_service.export_xlsx_archive,
+            "csv": service.export_csv,
+            "xlsx": service.export_xlsx,
+            "zip": service.export_xlsx_archive,
         }
         if self._stop_export.is_set() or self._export_job is not None or file_format not in writers:
             return False
@@ -1412,6 +2036,9 @@ class BackendController(QObject):
         suffix = "." + file_format
         if path.suffix.lower() != suffix:
             path = path.with_name(path.name + suffix)
+        if archive is not None and path.resolve() == archive.database_path.resolve():
+            self.notificationRaised.emit("Export error", "Choose a destination separate from the SQLite archive.")
+            return False
         start_ns = int(start_time * 1_000_000_000) if start_time > 0 else 0
         end_ns = int(end_time * 1_000_000_000) if end_time > 0 else 0
         if include_end_second:

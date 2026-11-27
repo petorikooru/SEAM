@@ -18,7 +18,6 @@ dependencies = [
 [project.optional-dependencies]
 packaging = ["pyinstaller>=6.10,<7"]
 legacy-mqtt = ["paho-mqtt>=2.1,<3", "protobuf>=3.20,<7"]
-influx = ["influxdb-client>=1.48,<2"]
 dev = [
     "pytest>=8.3,<10",
     "pytest-cov>=6,<8",

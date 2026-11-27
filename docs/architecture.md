@@ -28,7 +28,7 @@ Route by device_id
 Desktop WebSocket clients
    ├─ endpoint/device_id consistency check
    ├─ canonical JSON validation
-   ├─ bounded SQLite writer
+   ├─ bounded InfluxDB writer
    └─ committed telemetry → charts, indicators, GNSS, history, export
 ```
 
@@ -49,3 +49,5 @@ Existing sensor records, legacy bindings, and telemetry history are preserved wh
 - Malformed JSON or endpoint/device mismatch is not persisted.
 - Historical data remains available during Node-RED or MQTT outages.
 - A bounded writer queue prevents unbounded memory growth.
+
+SQLite stores local settings and the sensor catalogue. The InfluxDB bucket stores normalized readings. The Location page shows the motion charts supported by each selected sensor’s configured channels.

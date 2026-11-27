@@ -13,7 +13,7 @@ Popup {
     modal: true
     dim: true
     focus: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: routeRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
     Overlay.modal: Rectangle {
         color: "#B8000000"
@@ -23,6 +23,19 @@ Popup {
     property string selectedProfile: "nemosense"
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property bool compact: width < 680
+    property int routeRequest: 0
+
+    function saveSensor(deviceId, streams) {
+        const success = appBackend && appBackend.saveProfileSensor(
+            nameField.text.trim(), descField.text.trim(), deviceId, targetLocation,
+            streamForm.profile, streams, streamForm.acquisition);
+        if (success) {
+            close();
+            resetForm();
+        } else if (!errorLabel.text) {
+            errorLabel.text = I18n.t("addSensor.saveError", "Check the sensor name, device ID, and metric paths.");
+        }
+    }
 
     readonly property string selectedFamily: selectedProfile === "custom" ? I18n.t("sensorStreams.custom", "Custom") : selectedProfile.indexOf("beandevice_") === 0 ? "BeanDevice" : "NemoSense"
 
@@ -39,6 +52,15 @@ Popup {
     Connections {
         target: dialog.appBackend
         enabled: dialog.opened
+        function onBeanAirRouteReady(request, deviceId, path, error) {
+            if (request !== dialog.routeRequest)
+                return;
+            dialog.routeRequest = 0;
+            if (error)
+                errorLabel.text = error;
+            else
+                dialog.saveSensor(deviceId, streamForm.values(path));
+        }
         function onNotificationRaised(title, message) {
             if (title === "Sensor error")
                 errorLabel.text = message;
@@ -134,6 +156,7 @@ Popup {
                 isQuiet: true
                 Layout.preferredWidth: 38
                 Layout.preferredHeight: 38
+                enabled: !dialog.routeRequest
                 onClicked: dialog.close()
                 ToolTip.visible: hovered
                 ToolTip.text: I18n.t("common.close", "Close")
@@ -168,6 +191,7 @@ Popup {
         }
 
         ScrollView {
+            enabled: !dialog.routeRequest
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -361,27 +385,24 @@ Popup {
             WinButton {
                 text: I18n.t("common.cancel", "Cancel")
                 Layout.preferredWidth: 96
+                enabled: !dialog.routeRequest
                 onClicked: dialog.close()
             }
 
             WinButton {
                 id: saveBtn
                 iconName: Icons.save
-                text: I18n.t("addSensor.create", "Add sensor")
+                text: dialog.routeRequest ? I18n.t("sensorStreams.creatingRoute", "Creating route…") : I18n.t("addSensor.create", "Add sensor")
                 isAccent: true
                 Layout.preferredWidth: 132
-                enabled: nameField.text.trim().length > 0 && deviceIdField.text.trim().length > 0
+                enabled: !!dialog.appBackend && !dialog.routeRequest && nameField.text.trim().length > 0 && deviceIdField.text.trim().length > 0
 
                 onClicked: {
                     errorLabel.text = "";
-                    const success = dialog.appBackend ? dialog.appBackend.saveProfileSensor(nameField.text.trim(), descField.text.trim(), deviceIdField.text.trim(), dialog.targetLocation, streamForm.profile, streamForm.values(), streamForm.acquisition) : false;
-
-                    if (success) {
-                        dialog.close();
-                        dialog.resetForm();
-                    } else if (!errorLabel.text) {
-                        errorLabel.text = I18n.t("addSensor.saveError", "Check the sensor name, device ID, and metric paths.");
-                    }
+                    if (streamForm.provisionRoute)
+                        dialog.routeRequest = dialog.appBackend.provisionBeanAirRoute(deviceIdField.text, nameField.text.trim(), false, streamForm.profile, streamForm.values());
+                    else
+                        dialog.saveSensor(deviceIdField.text.trim(), streamForm.values());
                 }
             }
         }
