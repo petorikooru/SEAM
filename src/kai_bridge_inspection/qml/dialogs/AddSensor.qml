@@ -8,22 +8,31 @@ import "../common"
 Popup {
     id: dialog
 
-    width: Math.min(760, Overlay.overlay ? Overlay.overlay.width - 40 : 760)
+    width: Math.min(1080, Overlay.overlay ? Overlay.overlay.width - 40 : 1080)
     height: Math.min(680, Overlay.overlay ? Overlay.overlay.height - 40 : 680)
     modal: true
     dim: true
     focus: true
     closePolicy: routeRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
-    Overlay.modal: Rectangle {
-        color: "#B8000000"
-    }
+    Overlay.modal: ModalShade {}
 
     property string targetLocation: ""
     property string selectedProfile: "nemosense"
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property bool compact: width < 680
+    readonly property int formColumns: width >= 820 ? 2 : 1
+    property bool returningToPicker: false
+    signal backRequested()
+
+    onClosed: {
+        if (returningToPicker) {
+            returningToPicker = false;
+            backRequested();
+        }
+    }
     property int routeRequest: 0
+    property bool fromDiscovery: false
 
     function saveSensor(deviceId, streams) {
         const success = appBackend && appBackend.saveProfileSensor(
@@ -40,6 +49,7 @@ Popup {
     readonly property string selectedFamily: selectedProfile === "custom" ? I18n.t("sensorStreams.custom", "Custom") : selectedProfile.indexOf("beandevice_") === 0 ? "BeanDevice" : "NemoSense"
 
     function resetForm() {
+        fromDiscovery = false;
         nameField.text = "";
         descField.text = "";
         deviceIdField.text = "";
@@ -47,19 +57,28 @@ Popup {
         errorLabel.text = "";
     }
 
+    function prepareDiscoveredSensor(mac) {
+        resetForm();
+        fromDiscovery = true;
+        nameField.text = "BeanDevice-" + mac;
+        deviceIdField.text = mac;
+        streamForm.load(selectedProfile, [], "streaming");
+        streamForm.automaticRequested = true;
+    }
+
     onOpened: nameField.forceActiveFocus()
 
     Connections {
         target: dialog.appBackend
         enabled: dialog.opened
-        function onBeanAirRouteReady(request, deviceId, path, error) {
+        function onBeanAirRouteReady(request, deviceId, path, error, diagnostics) {
             if (request !== dialog.routeRequest)
                 return;
             dialog.routeRequest = 0;
             if (error)
                 errorLabel.text = error;
             else
-                dialog.saveSensor(deviceId, streamForm.values(path));
+                dialog.saveSensor(deviceId, streamForm.values(path).concat(Array.from(diagnostics)));
         }
         function onNotificationRaised(title, message) {
             if (title === "Sensor error")
@@ -163,33 +182,6 @@ Popup {
             }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 54
-            radius: 10
-            color: Theme.accentSoft
-            border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.45)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 10
-                LucideIcon {
-                    icon: Icons.location
-                    color: Theme.accent
-                    size: 16
-                }
-                Text {
-                    text: I18n.t("addSensor.gnssNote", "GNSS coordinates are discovered from live telemetry and can be corrected later in Sensor Settings.")
-                    color: Theme.text
-                    font.pixelSize: 12
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-            }
-        }
-
         ScrollView {
             enabled: !dialog.routeRequest
             Layout.fillWidth: true
@@ -198,12 +190,16 @@ Popup {
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-            ColumnLayout {
+            GridLayout {
                 width: parent.width
-                spacing: 14
+                columns: dialog.formColumns
+                columnSpacing: 14
+                rowSpacing: 12
 
                 Rectangle {
                     Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 340
                     implicitHeight: identityLayout.implicitHeight + 30
                     radius: 12
                     color: Theme.card
@@ -214,11 +210,6 @@ Popup {
                         anchors.fill: parent
                         anchors.margins: 15
                         spacing: 14
-
-                        StepBadge {
-                            numberText: "1"
-                            Layout.alignment: Qt.AlignTop
-                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -232,7 +223,7 @@ Popup {
 
                             GridLayout {
                                 Layout.fillWidth: true
-                                columns: dialog.compact ? 1 : 2
+                                columns: width >= 370 ? 2 : 1
                                 columnSpacing: 14
                                 rowSpacing: 10
 
@@ -285,12 +276,22 @@ Popup {
                                 Layout.preferredHeight: 72
                                 placeholderText: I18n.t("addSensor.notesPlaceholder", "Installation point, purpose, or maintenance notes")
                             }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: I18n.t("addSensor.gnssNote", "GNSS coordinates are discovered from live telemetry and can be corrected later in Sensor Settings.")
+                                color: Theme.subText
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
                         }
                     }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 560
                     implicitHeight: connectionLayout.implicitHeight + 30
                     radius: 12
                     color: Theme.card
@@ -301,11 +302,6 @@ Popup {
                         anchors.fill: parent
                         anchors.margins: 15
                         spacing: 14
-
-                        StepBadge {
-                            numberText: "2"
-                            Layout.alignment: Qt.AlignTop
-                        }
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -357,6 +353,7 @@ Popup {
                 Text {
                     id: errorLabel
                     Layout.fillWidth: true
+                    Layout.columnSpan: dialog.formColumns
                     visible: text.length > 0
                     color: Theme.danger
                     font.pixelSize: 12
@@ -383,10 +380,13 @@ Popup {
             }
 
             WinButton {
-                text: I18n.t("common.cancel", "Cancel")
+                text: I18n.t("common.back", "Back")
                 Layout.preferredWidth: 96
                 enabled: !dialog.routeRequest
-                onClicked: dialog.close()
+                onClicked: {
+                    dialog.returningToPicker = true;
+                    dialog.close();
+                }
             }
 
             WinButton {
@@ -400,7 +400,7 @@ Popup {
                 onClicked: {
                     errorLabel.text = "";
                     if (streamForm.provisionRoute)
-                        dialog.routeRequest = dialog.appBackend.provisionBeanAirRoute(deviceIdField.text, nameField.text.trim(), false, streamForm.profile, streamForm.values());
+                        dialog.routeRequest = dialog.appBackend.provisionBeanAirRoute(deviceIdField.text, nameField.text.trim(), false, streamForm.profile, streamForm.values(), dialog.fromDiscovery);
                     else
                         dialog.saveSensor(deviceIdField.text.trim(), streamForm.values());
                 }

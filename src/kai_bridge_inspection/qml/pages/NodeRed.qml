@@ -12,9 +12,8 @@ Page {
 
     readonly property var daemonApi: typeof daemonController !== "undefined" ? daemonController : null
     property var appBackend: typeof backend !== "undefined" ? backend : null
-    property bool isConfiguring: !editorOpen || configPanel.visible
+    property bool showConnection: true
     property bool loading: false
-    property string loadState: !editorOpen ? I18n.t("common.notConnected", "Not connected") : I18n.t("common.ready", "Ready")
     property string lastError: ""
     property string connectedEndpoint: ""
     property bool checking: false
@@ -30,7 +29,7 @@ Page {
                 return;
             page.connecting = false;
             if (error) {
-                page.loadState = I18n.t("app.unavailable", "Unavailable");
+                page.showConnection = true;
                 page.lastError = error;
                 return;
             }
@@ -40,7 +39,7 @@ Page {
                 webView.reload();
             else
                 webView.url = endpoint;
-            configPanel.visible = false;
+            page.showConnection = false;
         }
     }
 
@@ -85,9 +84,8 @@ Page {
                     return;
                 if (probe.status === 0 || probe.status >= 500) {
                     page.connectedEndpoint = "";
-                    page.loadState = I18n.t("app.unavailable", "Unavailable");
                     page.lastError = I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.");
-                    configPanel.visible = true;
+                    page.showConnection = true;
                 }
             };
             probe.open("HEAD", endpoint);
@@ -109,11 +107,10 @@ Page {
         connectedEndpoint = "";
         loading = false;
         lastError = "";
-        loadState = I18n.t("common.notConnected", "Not connected");
-        daemonApi.stopDaemon();
+        daemonApi.stopNodeRed();
         webView.stop();
         webView.url = "about:blank";
-        configPanel.visible = true;
+        page.showConnection = true;
     }
 
     function connectToNodeRed() {
@@ -131,7 +128,6 @@ Page {
         if (appBackend)
             appBackend.saveNodeRedConfig(address, port);
 
-        loadState = I18n.t("common.connecting", "Connecting");
         connectedEndpoint = "";
         connecting = true;
         daemonApi.connectNodeRed(address, port);
@@ -162,77 +158,24 @@ Page {
                 Layout.fillWidth: true
             }
 
-            StatusPill {
-                text: page.loading ? I18n.t("common.loading", "Loading") : page.loadState
-                iconText: page.loading ? Icons.sync : Icons.nodeRed
-                accentColor: page.lastError.length > 0 ? Theme.danger : page.loading ? Theme.warning : page.editorOpen ? Theme.success : Theme.mutedText
+            ToolbarButton {
+                iconName: Icons.refresh
+                text: I18n.t("nodeRed.reload", "Reload")
+                enabled: page.editorOpen
+                onClicked: webView.reload()
             }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 58
-            radius: 11
-            color: Theme.card
-            border.color: Theme.border
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 8
-
-                Rectangle {
-                    Layout.preferredWidth: 34
-                    Layout.preferredHeight: 34
-                    radius: 9
-                    color: Theme.accentSoft
-                    LucideIcon {
-                        anchors.centerIn: parent
-                        icon: Icons.nodeRed
-                        size: Theme.iconSizeSmall
-                        color: Theme.accent
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 1
-                    Text {
-                        text: page.editorOpen ? webView.url.toString() : I18n.t("nodeRed.noEndpoint", "No Node-RED endpoint configured")
-                        color: Theme.text
-                        font.pixelSize: 13
-                        font.bold: true
-                        elide: Text.ElideMiddle
-                        Layout.fillWidth: true
-                    }
-                    Text {
-                        text: page.lastError.length > 0 ? page.lastError : I18n.t("nodeRed.embedded", "The editor remains embedded inside the dashboard.")
-                        color: page.lastError.length > 0 ? Theme.danger : Theme.subText
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                }
-
-                ToolbarButton {
-                    iconName: Icons.refresh
-                    text: I18n.t("nodeRed.reload", "Reload")
-                    enabled: page.editorOpen
-                    onClicked: webView.reload()
-                }
-                ToolbarButton {
-                    iconName: Icons.plug
-                    text: I18n.t("nodeRed.disconnect", "Disconnect")
-                    enabled: page.daemonApi && (page.connecting || page.editorOpen || page.daemonApi.collectionEnabled)
-                    onClicked: page.disconnectNodeRed()
-                }
-                ToolbarButton {
-                    iconName: Icons.settings
-                    text: I18n.t("nodeRed.connection", "Connection")
-                    isAccent: configPanel.visible
-                    onClicked: configPanel.visible = !configPanel.visible
-                }
+            ToolbarButton {
+                iconName: Icons.plug
+                text: I18n.t("nodeRed.disconnect", "Disconnect")
+                enabled: page.daemonApi && (page.connecting || page.editorOpen
+                    || page.daemonApi.collectionEnabled || page.daemonApi.nodeRedProcessActive)
+                onClicked: page.disconnectNodeRed()
+            }
+            ToolbarButton {
+                iconName: Icons.settings
+                text: I18n.t("common.connect", "Connect")
+                isAccent: page.showConnection
+                onClicked: page.showConnection = !page.showConnection
             }
         }
 
@@ -274,21 +217,19 @@ Page {
                         return;
                     page.loading = loadRequest.status === WebEngineView.LoadStartedStatus;
                     if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                        page.loadState = I18n.t("common.connected", "Connected");
                         page.lastError = "";
                         page.connectedEndpoint = webView.url.toString();
                     } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                        page.loadState = I18n.t("app.unavailable", "Unavailable");
                         page.lastError = loadRequest.errorString || I18n.t("nodeRed.loadError", "Node-RED could not be loaded. Check the host, port, and service status.");
                         page.connectedEndpoint = "";
-                        configPanel.visible = true;
+                        page.showConnection = true;
                     }
                 }
             }
 
             ColumnLayout {
                 anchors.centerIn: parent
-                visible: !page.editorOpen && !configPanel.visible
+                visible: !page.editorOpen && !page.showConnection
                 spacing: 12
                 LucideIcon {
                     icon: Icons.nodeRed
@@ -308,7 +249,7 @@ Page {
                     text: I18n.t("nodeRed.configure", "Configure connection")
                     isAccent: true
                     Layout.alignment: Qt.AlignHCenter
-                    onClicked: configPanel.visible = true
+                    onClicked: page.showConnection = true
                 }
             }
 
@@ -317,14 +258,17 @@ Page {
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                width: Math.min(390, parent.width)
-                visible: !page.editorOpen
+                width: page.showConnection ? Math.min(390, parent.width) : 0
+                visible: width > 0
+                clip: true
+                z: 2
                 color: Theme.dialog
                 border.color: Theme.borderLight
 
                 Behavior on width {
                     NumberAnimation {
                         duration: 160
+                        easing.type: Easing.OutCubic
                     }
                 }
 
@@ -343,22 +287,13 @@ Page {
                             Layout.fillWidth: true
                         }
                         WinButton {
-                            visible: page.editorOpen
                             iconName: Icons.cancel
                             Accessible.name: I18n.t("common.close", "Close")
                             isQuiet: true
                             Layout.preferredWidth: 36
                             Layout.preferredHeight: 36
-                            onClicked: configPanel.visible = false
+                            onClicked: page.showConnection = false
                         }
-                    }
-
-                    Text {
-                        text: I18n.t("nodeRed.help", "Enter the address of the Node-RED service accessible from this workstation.")
-                        color: Theme.subText
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
                     }
 
                     ColumnLayout {
@@ -398,6 +333,57 @@ Page {
                             }
                             onAccepted: page.connectToNodeRed()
                         }
+                    }
+
+                    Switch {
+                        id: autoStartup
+                        text: I18n.t("common.launchLocalService", "Start local server when needed")
+
+                        enabled: !!page.appBackend && !page.connecting
+                        checked: !!page.appBackend && page.appBackend.nodeRedLaunchLocally
+
+                        indicator: Rectangle {
+                            implicitWidth: 44
+                            implicitHeight: 24
+                            x: autoStartup.leftPadding
+                            y: parent.height / 2 - height / 2
+                            radius: 12
+                            color: autoStartup.checked ? Theme.accent : Theme.controlBg
+                            border.color: autoStartup.checked ? Theme.accent : Theme.border
+                            border.width: 1
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 150
+                                }
+                            }
+
+                            Rectangle {
+                                x: autoStartup.checked ? parent.width - width - 2 : 2
+                                y: 2
+                                width: 20
+                                height: 20
+                                radius: 10
+                                color: "white"
+                                border.color: "#33000000"
+                                border.width: 1
+                                Behavior on x {
+                                    NumberAnimation {
+                                        duration: 150
+                                        easing.type: Easing.OutQuint
+                                    }
+                                }
+                            }
+                        }
+
+                        contentItem: Text {
+                            text: autoStartup.text
+                            font.pixelSize: 14
+                            color: Theme.text
+                            verticalAlignment: Text.AlignVCenter
+                            leftPadding: autoStartup.indicator.width + 12
+                        }
+
+                        onClicked: page.appBackend.saveSetting("nr_launch_local", checked ? "true" : "false")
                     }
 
                     Text {

@@ -19,9 +19,24 @@ bucket and remove it when finished.
 
 ## Desktop configuration smoke test
 
+With local Node-RED and InfluxDB installed and stopped, launch SEAM. Check that
+both start and that **Connect** in the InfluxDB workspace opens the web UI.
+Disconnect each workspace and verify its managed process exits. Reconnect and
+close SEAM, then verify both processes exit. Repeat with each server started
+outside SEAM and check that Disconnect and closing SEAM leave them running.
+Clear **Start local server when needed** on both workspace pages. Reopen SEAM
+with both loopback ports free and verify that it leaves them free. Start the
+services outside SEAM, connect to each host and port, and verify the workspaces
+load. Toggle **Enable Console Debug Logs** off and on while running and verify
+that SEAM logs continue to reach `desktop.log` in both states.
+
+On a Location page, open Edit at both wide and narrow window sizes. Check that
+the name field aligns with Cancel and Save, all four metrics fit in Location
+overview, and the overview and map cards share the same height when side by side.
+
 Start SEAM with a fresh local profile and with the four `SEAM_INFLUX_*`
 variables cleared. Verify Welcome, dependency detection, the Node-RED
-connection test, the InfluxDB dialog, and Finish. Verify the wizard can be
+connection test, the inline InfluxDB connection form, and Finish. Verify the wizard can be
 reopened from Settings. Confirm that History directs users to Settings when
 no database is configured. Confirm the local data folder follows the platform
 default when no override is set.
@@ -77,3 +92,38 @@ then use **Custom** for an unlisted metric. Save paths and units, reopen the
 form, and verify both rows. Confirm the configured unit fills in a missing
 payload unit and that a supplied unit takes precedence. Repeat with the
 Custom sensor profile and an existing unlisted metric.
+
+For Scan Device, publish a fresh message to an uppercase BeanDevice
+`<MAC>/STREAMING` topic during the scan. Verify repeated publications produce
+one row and retained-only or unrelated topics produce none. Check that a
+wrong broker password reports an error and that a second scan can proceed.
+Select a location, add the discovered MAC through the prefilled dialog,
+and verify it appears on the Dashboard and is marked Added in the results.
+
+Scan with Node-RED stopped. Then start a stock Node-RED instance with an
+empty workspace and save a discovered device using a broker that requires login. Verify
+that Node-RED creates the MQTT input, decoder and dedicated WebSocket and
+that the dashboard receives readings. Confirm that an exported Node-RED
+flow excludes the broker login and a repeat scan marks the device Added.
+
+In Settings, verify the About buttons stack vertically at narrow and wide
+window sizes. In Database Configuration, check that automatic discovery shows
+an installed `influxd`. Browse to an executable, reopen Settings to check
+persistence, and reset the override. With the default local port free, use
+the play icon and check the startup log and connection test. Stop the process
+with the square icon and confirm the play icon reappears. With an independently
+running service on port 8086, click play and confirm SEAM reports the occupied
+port.
+
+On the Dashboard map, verify that sensors in two locations inherit their own
+group color and connect to their assigned group. Click a sensor marker to open
+that sensor. Open a Location page and verify that clicking a marker selects
+the sensor in that location.
+
+Open Settings with a separate local InfluxDB instance running. Verify the
+launcher shows the running state without starting a second process. Stop
+the external instance from its original launcher and verify the play icon
+returns. Enter a server, organization, bucket, and token in the Settings
+form, test and save, then reopen first setup and check the same values load
+with the token masked. Open Scan Remote Device and confirm its table headers
+stay visible before scanning, during a scan, and after a failed scan.

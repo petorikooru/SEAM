@@ -8,6 +8,10 @@ qml_root = package_root / "qml"
 icon_file = qml_root / "assets" / "KAI.ico"
 
 qml_datas = [(str(qml_root), "kai_bridge_inspection/qml")]
+flow_datas = [
+    (str(package_root / "nodered" / asset), "kai_bridge_inspection/nodered")
+    for asset in ("beandevice-streaming-template.json", "beandevice-diagnostics.js")
+]
 
 hidden_imports = [
     "PySide6.QtCharts",
@@ -28,7 +32,7 @@ analysis = Analysis(
     [str(project_root / "main.py")],
     pathex=[str(source_root)],
     binaries=[],
-    datas=qml_datas,
+    datas=qml_datas + flow_datas,
     hiddenimports=hidden_imports,
     hookspath=[],
     hooksconfig={},

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -12,6 +13,42 @@ from urllib.parse import urlsplit
 from kai_bridge_inspection.domain.errors import ConfigurationError
 
 INFLUX_SETUP_REQUIRED = "Configure InfluxDB in Settings → Database Configuration first."
+
+
+def resolve_influxd(override: str = "") -> Path | None:
+    """Find the daemon using an explicit path, PATH, or common install locations."""
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):
+            if os.name != "nt" or candidate.suffix.lower() == ".exe":
+                return candidate
+        return None
+
+    executable = "influxd.exe" if os.name == "nt" else "influxd"
+    discovered = shutil.which(executable)
+    if discovered and Path(discovered).is_absolute():
+        return Path(discovered)
+
+    if os.name == "nt":
+        roots = (
+            Path(directory) / "InfluxData"
+            for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")
+            if (directory := os.environ.get(key))
+        )
+        for root in roots:
+            for candidate in (
+                root / "influxdb" / executable,
+                root / executable,
+                *sorted(root.glob("influxdb2-*/influxd.exe"), reverse=True),
+            ):
+                if candidate.is_file():
+                    return candidate
+    else:
+        for directory in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", "/snap/bin"):
+            candidate = Path(directory) / executable
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+    return None
 
 
 @dataclass(frozen=True, slots=True)

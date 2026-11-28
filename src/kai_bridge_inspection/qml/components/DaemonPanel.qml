@@ -41,19 +41,9 @@ Rectangle {
                 }
             }
 
-            Rectangle {
-                implicitWidth: stateText.implicitWidth + 18
-                implicitHeight: 28
-                radius: 14
-                color: daemonController.mqttConnected ? "#1F7A4D" : daemonController.running ? Theme.controlBg : Theme.danger
-                Text {
-                    id: stateText
-                    anchors.centerIn: parent
-                    text: daemonController.state
-                    color: "white"
-                    font.pixelSize: 12
-                    font.bold: true
-                }
+            StatusPill {
+              text: daemonController.state
+              accentColor: daemonController.mqttConnected ? "#1F7A4D" : daemonController.running ? Theme.controlBg : Theme.danger
             }
         }
 

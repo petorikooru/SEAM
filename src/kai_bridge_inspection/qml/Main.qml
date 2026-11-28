@@ -20,11 +20,56 @@ ApplicationWindow {
     color: "transparent"
     font.family: Theme.fontFamily
 
+    onClosing: {
+        const current = mainStack.currentItem;
+        if (activePage === "scanDevice" && current && current.savePassword)
+            current.savePassword();
+    }
+
     property string activePage: "dashboard"
+    property var pendingNavigation: null
     property var sidebarLocations: []
     property int sidebarDataRevision: 0
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property var daemonApi: typeof daemonController !== "undefined" ? daemonController : null
+    readonly property var navigationCatalogue: {
+        sidebarDataRevision;
+        return appBackend ? appBackend.navigationCatalogue() : [];
+    }
+
+    readonly property var searchEntries: {
+        const pageLabel = I18n.t("search.page", "Page");
+        const pages = [
+            {id: "dashboard", name: I18n.t("nav.dashboard", "Dashboard"), file: "Dashboard", icon: Icons.dashboard},
+            {id: "nodered", name: "Node-RED", file: "NodeRed", icon: Icons.nodeRed},
+            {id: "influxdb", name: "InfluxDB", file: "InfluxDB", icon: Icons.database},
+            {id: "scanDevice", name: I18n.t("scan.title", "Scan Remote Device"), file: "ScanDevice", icon: Icons.search},
+            {id: "settings", name: I18n.t("nav.settings", "Settings"), file: "Settings", icon: Icons.settings}
+        ].map(page => ({
+            id: page.id, name: page.name, file: page.file, icon: page.icon,
+            kind: "page", detail: pageLabel, properties: {}
+        }));
+        return pages.concat(Array.from(navigationCatalogue).map(entry => {
+            if (entry.kind === "sensor")
+                return {
+                    kind: "sensor", name: entry.name, keywords: entry.keywords, detail: entry.location,
+                    id: "sensor_" + entry.name, file: "Sensor", icon: Icons.sensor,
+                    properties: {sensorName: entry.name}
+                };
+            return {
+                kind: "location", name: entry.name, keywords: entry.keywords,
+                detail: I18n.t("search.location", "Location group"),
+                id: "loc_" + entry.name, file: "Location", icon: Icons.location,
+                properties: {locationName: entry.name}
+            };
+        }));
+    }
+
+    Shortcut {
+        sequence: "Ctrl+K"
+        onActivated: universalSearch.activate()
+    }
+
     property bool sidebarCollapsed: false
     property bool compactUi: width < 1080
 
@@ -35,24 +80,44 @@ ApplicationWindow {
 
     function refreshSidebar() {
         const names = appBackend ? appBackend.getLocationNames() : [];
-        // The location list can remain identical when only a sensor is removed.
-        // Incrementing the revision forces existing location delegates to re-read
-        // their sensor lists without destroying expansion or scroll state.
         sidebarLocations = names;
         sidebarDataRevision += 1;
     }
 
     function navigateTo(pageId, qmlFile, properties) {
+        if (pageId === activePage) {
+            pendingNavigation = null;
+            return;
+        }
+        if (mainStack.busy) {
+            pendingNavigation = [pageId, qmlFile, properties];
+            return;
+        }
+        pendingNavigation = null;
+        if (pageId === "nodered" || pageId === "influxdb") {
+            const target = pageId === "nodered" ? nodeRedPage : influxPage;
+            target.active = true;
+            mainStack.replaceCurrentItem(target, {}, StackView.ReplaceTransition);
+            activePage = pageId;
+            return;
+        }
+
+        let nextProperties = properties || {};
+        if (pageId === "settings") {
+            nextProperties = {openFirstSetup: () => firstSetup.start()};
+        } else if (pageId === "scanDevice") {
+            nextProperties = {
+                openDiscoveredSensor: (mac, location, profile) => {
+                    sensorDialog.targetLocation = location;
+                    sensorDialog.selectedProfile = profile || "beandevice_combo";
+                    sensorDialog.prepareDiscoveredSensor(mac);
+                    sensorDialog.open();
+                },
+                locationNames: Qt.binding(() => root.sidebarLocations)
+            };
+        }
+        mainStack.replaceCurrentItem(Qt.resolvedUrl(qmlFile), nextProperties, StackView.ReplaceTransition);
         activePage = pageId;
-        if (pageId === "nodered")
-            nodeRedPage.active = true;
-        else if (pageId === "settings")
-            mainStack.replace(qmlFile, {
-                openInfluxSetup: () => influxSetup.showSetup(),
-                openFirstSetup: () => firstSetup.start()
-            });
-        else
-            mainStack.replace(qmlFile, properties || {});
     }
 
     function openAddLocation() {
@@ -76,12 +141,19 @@ ApplicationWindow {
             return I18n.t("app.bridgeOperations", "Bridge Operations");
         if (activePage === "settings")
             return I18n.t("nav.settings", "Settings");
+        if (activePage === "scanDevice")
+            return I18n.t("scan.title", "Scan Remote Device");
         if (activePage === "nodered")
             return "Node-RED";
+        if (activePage === "influxdb")
+            return "InfluxDB";
         if (activePage.indexOf("loc_") === 0)
-            return I18n.t("app.locationOverview", "Location Overview");
-        if (activePage.indexOf("sensor_") === 0)
-            return I18n.t("app.sensorTelemetry", "Sensor Telemetry");
+            return I18n.t("app.locationOverview", "Location Overview") + " : " + activePage.slice(4);
+        if (activePage.indexOf("sensor_") === 0) {
+            const name = activePage.slice(7);
+            const sensor = Array.from(navigationCatalogue).find(entry => entry.kind === "sensor" && entry.name === name);
+            return sensor && sensor.location ? sensor.location + " : " + name : name;
+        }
         return I18n.t("app.title", "KAI Bridge Inspection");
     }
 
@@ -170,6 +242,10 @@ ApplicationWindow {
         function onSensorAdded() {
             root.refreshSidebar();
         }
+        function onSensorDeleted(name) {
+            if (root.activePage === "sensor_" + name)
+                root.navigateTo("dashboard", "pages/Dashboard.qml", {});
+        }
     }
 
     Connections {
@@ -185,6 +261,11 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(440, parent.width - 32)
         modal: true
+        dim: true
+        Overlay.modal: ModalShade {}
+        transformOrigin: Popup.Center
+        enter: DialogMotion {}
+        exit: DialogMotion { opening: false }
         title: qsTr("Install Node-RED")
         standardButtons: Dialog.Cancel
         contentItem: ColumnLayout {
@@ -273,44 +354,46 @@ ApplicationWindow {
             color: Theme.sidebarBg
             z: 25
 
-            DragHandler {
-                target: null
-                acceptedDevices: PointerDevice.Mouse
-                onActiveChanged: if (active)
-                    root.startSystemMove()
-            }
-
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                onDoubleTapped: root.toggleMaximized()
-            }
-
-            RowLayout {
+            Text {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 12
+                width: Math.max(0, universalSearch.x - topBar.x - x - 12)
+                text: root.activeTitle()
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+                font.bold: true
+                elide: Text.ElideRight
 
-                Text {
-                    text: root.activeTitle()
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 13
-                    font.bold: true
+                DragHandler {
+                    target: null
+                    acceptedDevices: PointerDevice.Mouse
+                    onActiveChanged: if (active)
+                        root.startSystemMove()
                 }
 
-                Rectangle {
-                    width: 1
-                    height: 18
-                    color: Theme.border
-                }
-
-                StatusPill {
-                    text: root.daemonApi ? root.daemonApi.state : I18n.t("app.unavailable", "Unavailable")
-                    iconText: root.daemonApi && root.daemonApi.mqttConnected ? Icons.signal : Icons.plug
-                    accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success : root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onDoubleTapped: root.toggleMaximized()
                 }
             }
+        }
+
+        UniversalSearch {
+            id: universalSearch
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: topBar.verticalCenter
+            width: {
+                const center = parent.width / 2;
+                const titleWidth = root.compactUi ? 98 : 140;
+                const leftRoom = center - appSidebar.width - 18 - titleWidth - 12;
+                const rightRoom = windowControls.x - center - 12;
+                return Math.max(0, Math.min(440, 2 * leftRoom, 2 * rightRoom));
+            }
+            z: topBar.z + 1
+            entries: root.searchEntries
+            onResultSelected: entry => root.navigateTo(entry.id, "pages/" + entry.file + ".qml", entry.properties)
         }
 
         Rectangle {
@@ -326,36 +409,36 @@ ApplicationWindow {
             border.width: 1
             clip: true
 
-            Loader {
-                id: nodeRedPage
-                anchors.fill: parent
-                active: false
-                visible: root.activePage === "nodered"
-                source: "pages/NodeRed.qml"
-                onVisibleChanged: {
-                    if (visible && status === Loader.Ready)
-                        nodeRedEnter.restart();
+            Item {
+                visible: false
+
+                Loader {
+                    id: nodeRedPage
+                    active: false
+                    source: "pages/NodeRed.qml"
                 }
-                onLoaded: {
-                    if (visible)
-                        nodeRedEnter.restart();
-                }
-                NumberAnimation on opacity {
-                    id: nodeRedEnter
-                    running: false
-                    from: 0
-                    to: 1
-                    duration: 220
-                    easing.type: Easing.OutCubic
+
+                Loader {
+                    id: influxPage
+                    active: false
+                    source: "pages/InfluxDB.qml"
                 }
             }
 
             StackView {
                 id: mainStack
-                visible: root.activePage !== "nodered"
                 anchors.fill: parent
                 clip: true
                 initialItem: "pages/Dashboard.qml"
+
+                onBusyChanged: {
+                    if (!busy && root.pendingNavigation)
+                        Qt.callLater(function () {
+                            const next = root.pendingNavigation;
+                            if (!mainStack.busy && next)
+                                root.navigateTo(next[0], next[1], next[2]);
+                        });
+                }
 
                 replaceEnter: Transition {
                     ParallelAnimation {
@@ -395,15 +478,21 @@ ApplicationWindow {
         }
 
         Row {
-            anchors.top: parent.top
+            id: windowControls
+            anchors.verticalCenter: topBar.verticalCenter
             anchors.right: parent.right
-            anchors.topMargin: 8
             anchors.rightMargin: 8
             z: 999
             spacing: 6
 
+            StatusPill {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.daemonApi ? root.daemonApi.state : I18n.t("app.unavailable", "Unavailable")
+                accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success : root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
+            }
+
             WindowControl {
-                iconText: Icons.info
+                iconText: Icons.bell
                 Accessible.name: I18n.t("notifications.title", "Notifications")
                 ToolTip.visible: hovered
                 ToolTip.text: Accessible.name
@@ -695,12 +784,6 @@ ApplicationWindow {
     FirstSetup {
         id: firstSetup
         appBackend: root.appBackend
-        openInfluxSetup: () => influxSetup.showSetup()
-    }
-
-    InfluxSetup {
-        id: influxSetup
-        appBackend: root.appBackend
     }
 
     AddLocation {
@@ -709,10 +792,18 @@ ApplicationWindow {
     }
     SensorPicker {
         id: sensorPicker
+        property string pendingProfile: ""
+
         onSensorSelected: function (profile) {
+            pendingProfile = profile;
             close();
+        }
+        onClosed: {
+            if (!pendingProfile)
+                return;
             sensorDialog.targetLocation = targetLocation;
-            sensorDialog.selectedProfile = profile;
+            sensorDialog.selectedProfile = pendingProfile;
+            pendingProfile = "";
             sensorDialog.resetForm();
             sensorDialog.open();
         }
@@ -720,5 +811,6 @@ ApplicationWindow {
     AddSensor {
         id: sensorDialog
         appBackend: root.appBackend
+        onBackRequested: root.openAddSensor(sensorDialog.targetLocation)
     }
 }

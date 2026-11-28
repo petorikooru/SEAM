@@ -16,6 +16,7 @@ Popup {
     padding: 20
     modal: true
     dim: true
+    Overlay.modal: ModalShade {}
     transformOrigin: Popup.Center
     enter: Transition {
         ParallelAnimation {

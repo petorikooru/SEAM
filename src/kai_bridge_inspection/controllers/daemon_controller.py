@@ -18,7 +18,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QIODevice, QObject, QProcess, QTimer, QUrl, Signal, Slot
 from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 from PySide6.QtWebSockets import QWebSocket, QWebSocketProtocol
 
@@ -60,6 +60,7 @@ class DaemonController(QObject):
     errorOccurred = Signal(str)
     nodeRedReady = Signal(QUrl, str)
     nodeRedInstallNeeded = Signal()
+    nodeRedProcessChanged = Signal()
     _batchCommitted = Signal(object)
     storageError = Signal(str)
 
@@ -73,6 +74,10 @@ class DaemonController(QObject):
         self._settings = settings
         self._node_red_probe: QTcpSocket | None = None
         self._node_red_probe_url = QUrl()
+        self._node_red_manual_request = False
+        self._node_red_process: QProcess | None = None
+        self._node_red_process_port = 0
+        self._node_red_stopping = False
         self._state = "STOPPED"
         self._running = False
         self._collection_enabled = False
@@ -147,6 +152,16 @@ class DaemonController(QObject):
 
     @Slot(str, str)
     def connectNodeRed(self, address: str, port: str) -> None:
+        self._connect_node_red(address, port, automatic=False)
+
+    def start_local_node_red(self, address: str, port: str) -> None:
+        self._connect_node_red(address, port, automatic=True)
+
+    @Property(bool, notify=nodeRedProcessChanged)
+    def nodeRedProcessActive(self) -> bool:
+        return self._node_red_process is not None or self._node_red_probe is not None
+
+    def _connect_node_red(self, address: str, port: str, *, automatic: bool) -> None:
         if address == "::1":
             address = "[::1]"
         url = QUrl(address if "://" in address else "http://" + address)
@@ -155,31 +170,41 @@ class DaemonController(QObject):
             self.nodeRedReady.emit(QUrl(), "Enter a valid Node-RED HTTP or HTTPS host and port.")
             return
         url.setPort(int(port))
+        if (self._settings.get_setting("nr_launch_local", "true") != "true"
+                or url.host().lower() not in {"localhost", "127.0.0.1", "::1"}):
+            if not automatic:
+                self._cancel_node_red_probe()
+                self.nodeRedReady.emit(url, "")
+            return
+        if self._node_red_stopping:
+            self.nodeRedReady.emit(url, "Node-RED is stopping. Connect again once it has stopped.")
+            return
         if self._node_red_probe is not None:
             if self._node_red_probe_url == url:
+                self._node_red_manual_request |= not automatic
                 return
-            self._node_red_probe.deleteLater()
-            self._node_red_probe = None
-        if url.host().lower() not in {"localhost", "127.0.0.1", "::1"}:
-            self.nodeRedReady.emit(url, "")
-            return
-
+            self._cancel_node_red_probe()
+        log_path = self._settings.database_path.with_name("node-red.log")
         probe = QTcpSocket(self)
         self._node_red_probe = probe
         self._node_red_probe_url = url
+        self._node_red_manual_request = not automatic
+        self.nodeRedProcessChanged.emit()
         timer = QTimer(probe)
         timer.setInterval(500)
         timer.setSingleShot(True)
         attempts = 0
-        launched = False
+        launched: QProcess | None = None
 
         def finish(error: str = "", install: bool = False) -> None:
             if self._node_red_probe is not probe:
                 return
-            self._node_red_probe = None
-            probe.deleteLater()
+            manual = self._node_red_manual_request
+            self._cancel_node_red_probe()
             self.nodeRedReady.emit(url, error)
-            if install:
+            if error and not manual:
+                LOGGER.warning("Node-RED startup: %s", error)
+            if install and manual:
                 self.nodeRedInstallNeeded.emit()
 
         def poll() -> None:
@@ -194,7 +219,13 @@ class DaemonController(QObject):
             if self._node_red_probe is not probe:
                 return
             attempts += 1
-            if not launched:
+            if launched is not None and self._node_red_process is not launched:
+                finish(f"Node-RED exited before opening its configured port. Check {log_path}.")
+                return
+            if self._node_red_process is None:
+                if self._settings.get_setting("nr_launch_local", "true") != "true":
+                    finish()
+                    return
                 program = shutil.which("node-red") if os.name != "nt" else None
                 args = ["--port", str(url.port())]
                 if os.name == "nt":
@@ -207,16 +238,25 @@ class DaemonController(QObject):
                 if not program:
                     finish("Node-RED or its Node.js runtime was not found.", install=True)
                     return
-                process = QProcess()
+                process = QProcess(self)
                 process.setProgram(program)
                 process.setArguments(args)
-                process.setStandardOutputFile(QProcess.nullDevice())
-                process.setStandardErrorFile(QProcess.nullDevice())
-                result = process.startDetached()
-                launched = result[0] if isinstance(result, tuple) else result
-                if not launched:
-                    finish("Node-RED could not be started.")
-                    return
+                process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+                process.setStandardOutputFile(str(log_path), QIODevice.OpenModeFlag.Append)
+                process.finished.connect(lambda *_: self._node_red_process_ended(process))
+
+                def process_error(error: QProcess.ProcessError) -> None:
+                    if error == QProcess.ProcessError.FailedToStart:
+                        self._node_red_process_ended(process)
+                        finish(f"Node-RED could not be started: {process.errorString()}")
+
+                process.errorOccurred.connect(process_error)
+                self._node_red_process = launched = process
+                self._node_red_process_port = url.port()
+                process.start()
+            elif self._node_red_process_port != url.port():
+                finish("Disconnect the Node-RED process started by SEAM before changing its port.")
+                return
             if attempts >= 40:
                 finish("Node-RED did not start listening on the configured port.")
                 return
@@ -231,6 +271,37 @@ class DaemonController(QObject):
         timer.timeout.connect(retry)
         poll()
 
+    def _cancel_node_red_probe(self) -> None:
+        probe = self._node_red_probe
+        self._node_red_probe = None
+        if probe is not None:
+            probe.abort()
+            probe.deleteLater()
+            self.nodeRedProcessChanged.emit()
+
+    def _node_red_process_ended(self, process: QProcess) -> None:
+        if self._node_red_process is process:
+            self._node_red_process = None
+            self._node_red_stopping = False
+            self.nodeRedProcessChanged.emit()
+            process.deleteLater()
+
+    @Slot()
+    def stopNodeRed(self) -> None:
+        self.stopDaemon()
+        process = self._node_red_process
+        if process is None or self._node_red_stopping:
+            return
+        self._node_red_stopping = True
+        if process.state() == QProcess.ProcessState.Starting:
+            process.started.connect(process.terminate)
+        process.terminate()
+        QTimer.singleShot(5_000, lambda: self._kill_node_red(process))
+
+    def _kill_node_red(self, process: QProcess) -> None:
+        if self._node_red_process is process and process.state() != QProcess.ProcessState.NotRunning:
+            process.kill()
+
     @Slot()
     def startDaemon(self) -> None:
         self.startCollection()
@@ -238,14 +309,10 @@ class DaemonController(QObject):
     @Slot()
     def stopDaemon(self) -> None:
         self._collection_enabled = False
-        probe = self._node_red_probe
-        self._node_red_probe = None
-        if probe is not None:
-            probe.abort()
-            probe.deleteLater()
+        self._cancel_node_red_probe()
         self._close_sockets()
         self._last_error = ""
-        self._set_state("STOPPED", running=False, connected=False)
+        self._set_state("Stopped", running=False, connected=False)
 
     @Slot()
     def restartDaemon(self) -> None:
@@ -256,7 +323,7 @@ class DaemonController(QObject):
     def startCollection(self) -> None:
         self._collection_enabled = True
         self._running = True
-        self._state = "CONNECTING"
+        self._state = "Connecting"
         self._last_error = ""
         self.stateChanged.emit()
         self._ensure_connections()
@@ -265,7 +332,7 @@ class DaemonController(QObject):
     def pauseCollection(self) -> None:
         self._collection_enabled = False
         self._close_sockets()
-        self._set_state("PAUSED", running=True, connected=False)
+        self._set_state("Paused", running=True, connected=False)
 
     @Slot()
     def resumeCollection(self) -> None:
@@ -283,7 +350,11 @@ class DaemonController(QObject):
         self.statusChanged.emit(self._status_snapshot())
 
     def close(self) -> None:
-        self.stopDaemon()
+        self.stopNodeRed()
+        process = self._node_red_process
+        if process is not None and not process.waitForFinished(5_000):
+            self._kill_node_red(process)
+            process.waitForFinished(2_000)
         self._writer.flush(timeout_seconds=5.0)
         self._writer.stop(timeout_seconds=5.0)
         self._repository.close()
@@ -328,7 +399,7 @@ class DaemonController(QObject):
                 self._fail(f"Invalid Node-RED endpoint configuration: {exc}")
                 return
             socket.open(endpoint_url)
-        state = "RUNNING" if self._connected_endpoints else "CONNECTING"
+        state = "Running" if self._connected_endpoints else "Connecting"
         if self._state != state:
             self._state = state
             self.stateChanged.emit()
@@ -360,7 +431,7 @@ class DaemonController(QObject):
         self._connected_endpoints.add(endpoint)
         self._mqtt_connected = True
         self._running = True
-        self._state = "RUNNING"
+        self._state = "Running"
         self._last_error = ""
         self.stateChanged.emit()
         self.refreshStatus()
@@ -369,9 +440,9 @@ class DaemonController(QObject):
         self._connected_endpoints.discard(endpoint)
         self._mqtt_connected = bool(self._connected_endpoints)
         if self._collection_enabled:
-            self._state = "RUNNING" if self._mqtt_connected else "RECONNECTING"
+            self._state = "Running" if self._mqtt_connected else "Reconnecting"
         else:
-            self._state = "PAUSED"
+            self._state = "Paused"
         self.stateChanged.emit()
         self.refreshStatus()
 
@@ -428,7 +499,7 @@ class DaemonController(QObject):
         detail = socket.errorString() if socket is not None else "WebSocket error"
         self._last_error = f"{endpoint}: {detail}"
         if self._collection_enabled and not self._connected_endpoints:
-            self._state = "RECONNECTING"
+            self._state = "Reconnecting"
         self.errorOccurred.emit(self._last_error)
         self.stateChanged.emit()
         self.refreshStatus()
@@ -447,7 +518,7 @@ class DaemonController(QObject):
 
     def _fail(self, message: str) -> None:
         self._last_error = message
-        self._state = "FAILED"
+        self._state = "Failed"
         self._running = False
         self._mqtt_connected = False
         self.errorOccurred.emit(message)

@@ -137,6 +137,7 @@ name = "kai-bridge-inspection"
 version = "5.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "paho-mqtt" },
     { name = "pyside6" },
     { name = "xlsxwriter" },
 ]
@@ -144,14 +145,12 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "mypy" },
-    { name = "paho-mqtt" },
     { name = "protobuf" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
 legacy-mqtt = [
-    { name = "paho-mqtt" },
     { name = "protobuf" },
 ]
 packaging = [
@@ -161,8 +160,7 @@ packaging = [
 [package.metadata]
 requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14,<2" },
-    { name = "paho-mqtt", marker = "extra == 'dev'", specifier = ">=2.1,<3" },
-    { name = "paho-mqtt", marker = "extra == 'legacy-mqtt'", specifier = ">=2.1,<3" },
+    { name = "paho-mqtt", specifier = ">=2.1,<3" },
     { name = "protobuf", marker = "extra == 'dev'", specifier = ">=3.20,<7" },
     { name = "protobuf", marker = "extra == 'legacy-mqtt'", specifier = ">=3.20,<7" },
     { name = "pyinstaller", marker = "extra == 'packaging'", specifier = ">=6.10,<7" },

@@ -39,6 +39,8 @@ Page {
                 "lat": Number(raw.lat || 0),
                 "lon": Number(raw.lon || 0),
                 "sensors": sensors,
+                "sensorCoordinates": raw.sensorCoordinates || [],
+                "colorIndex": i,
                 "searchText": index[names[i]] || names[i].toLowerCase()
             });
         }
@@ -99,6 +101,31 @@ Page {
         function onSensorAdded() {
             page.loadLocations();
         }
+    }
+
+    LocationGroupRegions {
+        id: dashboardRegions
+        groups: page.filteredLocations
+    }
+
+    onMapViewChanged: if (mapView) Qt.callLater(fitLocationMap)
+
+    function fitLocationMap() {
+        if (mapView && locationMap.mapReady && dashboardRegions.count)
+            locationMap.fitViewportToVisibleMapItems();
+    }
+
+    LocationMapSensors {
+        id: dashboardMapSensors
+        groups: page.filteredLocations
+    }
+
+    Timer {
+        interval: 8000
+        running: page.visible && !!page.appBackend
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: page.appBackend.refreshInfluxConnectionStatus()
     }
 
     Plugin {
@@ -184,19 +211,6 @@ Page {
                 Layout.fillWidth: true
                 spacing: 11
 
-                Rectangle {
-                    Layout.preferredWidth: 42
-                    Layout.preferredHeight: 42
-                    radius: 10
-                    color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.darkMode ? 0.16 : 0.11)
-                    LucideIcon {
-                        anchors.centerIn: parent
-                        icon: Icons.location
-                        size: 17
-                        color: Theme.accent
-                    }
-                }
-
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
@@ -209,19 +223,36 @@ Page {
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
-                    Text {
-                        text: card.location.sensors.length + (card.location.sensors.length === 1 ? " configured sensor" : " configured sensors")
-                        color: Theme.subText
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 11
-                        Layout.fillWidth: true
-                    }
-                }
 
-                StatusPill {
-                    text: page.daemonApi && page.daemonApi.mqttConnected ? "Live" : "Configured"
-                    iconText: page.daemonApi && page.daemonApi.mqttConnected ? Icons.signal : Icons.check
-                    accentColor: page.daemonApi && page.daemonApi.mqttConnected ? Theme.success : Theme.info
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        LucideIcon {
+                            icon: Icons.mapPin
+                            size: Theme.iconSizeSmall
+                            color: Theme.mutedText
+                        }
+                        Text {
+                            text: card.location.lat.toFixed(5) + ", " + card.location.lon.toFixed(5)
+                            color: Theme.mutedText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: " - "
+                            color: Theme.mutedText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: card.location.sensors.length + (card.location.sensors.length === 1 ? " configured sensor" : " configured sensors")
+                            color: Theme.subText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 11
+                        }
+                    }
                 }
             }
 
@@ -240,24 +271,6 @@ Page {
                 maximumLineCount: 3
                 elide: Text.ElideRight
                 Layout.fillWidth: true
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                LucideIcon {
-                    icon: Icons.mapPin
-                    size: Theme.iconSizeSmall
-                    color: Theme.mutedText
-                }
-                Text {
-                    text: card.location.lat.toFixed(5) + ", " + card.location.lon.toFixed(5)
-                    color: Theme.mutedText
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
             }
 
             Item {
@@ -353,16 +366,29 @@ Page {
                     accentColor: Theme.info
                 }
                 MetricTile {
-                    label: "Node-RED bridge"
+                    label: "Node-RED"
+                    openLabel: I18n.t("nodeRed.title", "Node-RED workspace")
+                    onOpenRequested: if (typeof root !== "undefined") root.navigateTo("nodered", "pages/NodeRed.qml", {})
                     value: page.daemonApi ? page.daemonApi.state : "Unavailable"
                     iconText: Icons.sync
                     accentColor: page.daemonApi && page.daemonApi.running ? Theme.success : Theme.warning
                 }
                 MetricTile {
-                    label: "Node-RED streams"
-                    value: page.daemonApi && page.daemonApi.mqttConnected ? "Online" : "Offline"
-                    iconText: Icons.signal
-                    accentColor: page.daemonApi && page.daemonApi.mqttConnected ? Theme.success : Theme.danger
+                    readonly property string connection: page.appBackend ? page.appBackend.influxConnectionStatus : "unconfigured"
+                    label: I18n.t("influx.statusTitle", "InfluxDB connection")
+                    value: {
+                        switch (connection) {
+                        case "connected": return I18n.t("common.connected", "Connected");
+                        case "unreachable": return I18n.t("influx.unreachable", "Unavailable");
+                        case "checking": return I18n.t("influx.testing", "Testing…");
+                        default: return I18n.t("influx.notConfigured", "Not configured");
+                        }
+                    }
+                    iconText: Icons.database
+                    accentColor: connection === "connected" ? Theme.success
+                        : connection === "unreachable" ? Theme.danger : Theme.mutedText
+                    openLabel: I18n.t("influx.webTitle", "InfluxDB workspace")
+                    onOpenRequested: if (typeof root !== "undefined") root.navigateTo("influxdb", "pages/InfluxDB.qml", {})
                 }
             }
 
@@ -529,62 +555,52 @@ Page {
                     maximumZoomLevel: 20
                     center: page.filteredLocations.length > 0 ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon) : QtPositioning.coordinate(-2.5, 118.0)
 
+                    onMapReadyChanged: if (mapReady) Qt.callLater(page.fitLocationMap)
+
+                    LocationGroupAreas {
+                        model: dashboardRegions
+                    }
+
+                    LocationSensorMapItems {
+                        model: dashboardMapSensors
+                        onSensorSelected: function (sensorName) {
+                            if (typeof root !== "undefined" && root.navigateTo)
+                                root.navigateTo("sensor_" + sensorName, "pages/Sensor.qml", {"sensorName": sensorName});
+                        }
+                    }
+
                     MapItemView {
-                        model: page.filteredLocations
+                        model: dashboardRegions
                         delegate: MapQuickItem {
-                            required property var modelData
-                            coordinate: QtPositioning.coordinate(modelData.lat, modelData.lon)
-                            anchorPoint.x: marker.width / 2
-                            anchorPoint.y: marker.height
+                            id: groupLabel
+                            required property string groupKey
+                            required property string groupName
+                            required property int colorIndex
+                            required property real centerLat
+                            required property real centerLon
 
-                            sourceItem: Item {
-                                id: marker
-                                width: 48
-                                height: 58
+                            z: 3
+                            coordinate: QtPositioning.coordinate(centerLat, centerLon)
+                            anchorPoint.x: groupButton.width / 2
+                            anchorPoint.y: groupButton.height + 16
 
-                                Rectangle {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 42
-                                    height: 42
-                                    radius: 21
-                                    color: Theme.accent
-                                    border.color: "white"
-                                    border.width: 3
-                                    scale: markerMouse.pressed ? 0.92 : (markerMouse.containsMouse ? 1.08 : 1.0)
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: 110
-                                        }
-                                    }
-                                    LucideIcon {
-                                        anchors.centerIn: parent
-                                        icon: Icons.location
-                                        size: 17
-                                        color: Theme.accentText
-                                    }
+                            sourceItem: Button {
+                                id: groupButton
+                                text: groupLabel.groupName
+                                padding: 6
+                                hoverEnabled: true
+                                onClicked: page.openLocation(groupLabel.groupKey)
+                                background: Rectangle {
+                                    radius: 5
+                                    color: Theme.card
+                                    border.color: Theme.locationGroupColor(groupLabel.colorIndex)
                                 }
-
-                                Rectangle {
-                                    anchors.top: parent.top
-                                    anchors.topMargin: 38
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 12
-                                    height: 12
-                                    rotation: 45
-                                    color: Theme.accent
+                                contentItem: Text {
+                                    text: groupButton.text
+                                    color: Theme.text
+                                    font.pixelSize: 12
+                                    font.bold: true
                                 }
-
-                                MouseArea {
-                                    id: markerMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: page.openLocation(modelData.key)
-                                }
-
-                                ToolTip.visible: markerMouse.containsMouse
-                                ToolTip.text: modelData.name + "\n" + modelData.sensors.length + " sensor" + (modelData.sensors.length === 1 ? "" : "s")
-                                ToolTip.delay: 250
                             }
                         }
                     }
@@ -659,7 +675,9 @@ Page {
                             size: Theme.iconSizeSmall
                         }
                         Text {
-                            text: page.filteredLocations.length + " bridge location" + (page.filteredLocations.length === 1 ? "" : "s")
+                            text: page.filteredLocations.length === 1
+                                ? I18n.t("locations.mapCountOne", "%1 Location Group").arg(page.filteredLocations.length)
+                                : I18n.t("locations.mapCountMany", "%1 Location Groups").arg(page.filteredLocations.length)
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: 12
@@ -716,10 +734,8 @@ Page {
                                     locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1);
                                 else if (modelData.action === "out")
                                     locationMap.zoomLevel = Math.max(locationMap.minimumZoomLevel, locationMap.zoomLevel - 1);
-                                else {
-                                    locationMap.zoomLevel = 5;
-                                    locationMap.center = page.filteredLocations.length > 0 ? QtPositioning.coordinate(page.filteredLocations[0].lat, page.filteredLocations[0].lon) : QtPositioning.coordinate(-2.5, 118.0);
-                                }
+                                else
+                                    page.fitLocationMap();
                             }
                         }
                     }

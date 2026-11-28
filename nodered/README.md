@@ -197,3 +197,66 @@ the request. Verify the reported sample rate and device settings separately.
 
 The command frame follows BeanAir TN-RF-004 sections 7.1 and 7.3.1. The
 command endpoint is separate from the telemetry WebSocket.
+
+## Discover active BeanDevices in SEAM
+
+In SEAM, select **Scan Device** below **Settings**. Enter the broker host,
+port, optional credentials, TLS setting, and MQTT protocol version. SEAM
+connects directly to the broker for discovery. The form remembers the broker,
+topic filter, and protocol in local settings. On Linux, password persistence
+uses `secret-tool` (from `libsecret-tools` on Debian/Ubuntu) and an unlocked
+Secret Service keyring. Without a working keyring, re-enter the password when
+you open the page.
+Node-RED can be stopped during discovery.
+
+To add a result, run Node-RED and configure its editor address in SEAM. The
+workspace can start empty. Use a broker address reachable from both SEAM and
+Node-RED. For remote Node-RED, enable admin authentication, use HTTPS, and
+launch SEAM with a `SEAM_NODE_RED_ADMIN_TOKEN` that has `flows.read` and
+`flows.write`.
+
+The default **MQTT topic filter** is `#/STREAMING`. MQTT reserves `#` for
+the final filter level, so SEAM treats this default as a shortcut. SEAM
+subscribes to `#` and keeps topics ending in `/STREAMING`. If your broker
+restricts wildcard subscriptions, use `+/STREAMING`, a scoped filter such as
+`site/+/STREAMING`, or an exact topic. Discovery requires one 16-digit MAC as
+a full topic level and a fresh publication within 10 seconds. Retained
+messages are ignored. The broker account needs permission for the selected
+subscription. Adding a sensor subscribes to the exact observed topic with
+its original letter case.
+
+Select a dashboard location and click **Add** beside a result. The driver
+identifies the model from the device-type byte of a Streaming frame.
+AX-3D and AX-3DS preselect Accelerometer, HI-INC Mono and Bi preselect
+Inclinometer, and X-INC Mono and Bi preselect Combo. If the model is unknown,
+review the editable channel group before saving. The mapping comes from
+[BeanAir TN-RF-004, table 21 and section 8.3](https://www.wireless-iot.beanair.com/files/TN-RF-004-MQTT-Comnmunication-Protocol.pdf).
+SEAM reuses a matching deployed route. For a newly discovered device with
+no matching flow, saving deploys SEAM’s bundled BeanDevice Streaming
+pipeline and sets up a Node-RED MQTT broker configuration from the scan
+settings, including the selected protocol version. Node-RED stores the broker
+login in its node credentials store.
+A registered MAC is marked **Added**.
+
+For a broker that only accepts the one-level filter, enter `+/STREAMING`
+in SEAM. If Node-RED can connect but SEAM reports a TCP refusal, check the
+broker hostname and port from the desktop. A loopback broker address used
+by remote or containerized Node-RED refers to its own host or container.
+An MQTT login rejection reports the broker's reason. A subscription
+rejection identifies the filter the broker received.
+
+### Generated diagnostic routes and deletion
+
+SEAM-managed BeanDevice Streaming flows also publish sample rate, data
+latency, clock sync, MQTT receiving status, and estimated lost samples per
+channel. Each diagnostic has its own WebSocket route and is registered when the
+automatic sensor setup is saved. The values come from the binary Streaming
+frames. Auxiliary values from separate feeds, such as battery or router RSSI,
+still require their own source and route.
+
+When deleting a BeanDevice sensor on its standard managed Streaming path,
+SEAM checks Node-RED for the generated route and removes its owned nodes
+before deleting the sensor from the catalogue. Manually authored tabs and
+shared broker configurations are retained. If deployment fails or the flow
+has additional nodes or references that make removal unsafe, the sensor
+remains registered and SEAM reports the error.

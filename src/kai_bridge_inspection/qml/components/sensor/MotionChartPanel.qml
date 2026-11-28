@@ -10,7 +10,6 @@ Rectangle {
     default property alias chartData: chartHost.data
 
     property string titleText: ""
-    property string subtitleText: ""
     property string iconText: Icons.chart
     property color iconColor: Theme.info
     property var seriesModel: []
@@ -39,7 +38,6 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 14
         spacing: 10
 
         Rectangle {
@@ -56,12 +54,14 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                columns: panel.width >= 540 ? 2 : 1
+                columns: width >= 900 ? 3 : 1
                 columnSpacing: 12
                 rowSpacing: 7
 
                 RowLayout {
-                    Layout.fillWidth: true
+                    id: titleRow
+                    Layout.preferredWidth: headerGrid.columns === 3 ? Math.max(implicitWidth, seriesFlow.implicitWidth) : -1
+                    Layout.fillWidth: headerGrid.columns === 1
                     spacing: 10
 
                     Rectangle {
@@ -88,31 +88,57 @@ Rectangle {
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
-                        Text {
-                            text: panel.subtitleText
-                            color: Theme.subText
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
+                    }
+                }
+
+
+                Flow {
+                    Layout.preferredWidth: implicitWidth
+                    Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                    spacing: 8
+
+                    WinButton {
+                        width: 118
+                        height: 34
+                        iconName: panel.frozen ? Icons.play : Icons.pause
+                        text: panel.frozen ? I18n.t("common.resume", "Resume") : I18n.t("common.freeze", "Freeze")
+                        isDanger: panel.frozen
+                        onClicked: panel.freezeToggled()
+                    }
+
+                    WinButton {
+                        width: 104
+                        height: 34
+                        iconName: panel.panMode ? Icons.hand : Icons.pinPoint
+                        text: panel.panMode ? I18n.t("common.pan", "Pan") : I18n.t("common.select", "Select")
+                        isAccent: !panel.panMode
+                        enabled: panel.frozen
+                        onClicked: panel.panModeToggled()
+                    }
+
+                    WinButton {
+                        width: 104
+                        height: 34
+                        iconName: Icons.refresh
+                        text: I18n.t("common.reset", "Reset")
+                        enabled: panel.frozen
+                        onClicked: panel.resetRequested()
+                    }
+                    WinButton {
+                        height: 34
+                        text: I18n.t("common.autoscaleY", "Autoscale Y")
+                        checkable: true
+                        checked: panel.autoScaleY
+                        isAccent: checked
+                        onToggled: panel.autoScaleY = checked
                     }
                 }
 
                 Flow {
-                    Layout.fillWidth: false
-                    Layout.preferredWidth: Math.min(implicitWidth, headerGrid.width)
-                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                    spacing: 10
-
-                    Text {
-                        visible: panel.width >= 620
-                        text: I18n.t("common.visibleSeries", "VISIBLE SERIES")
-                        color: Theme.mutedText
-                        font.pixelSize: 9
-                        font.bold: true
-                        font.letterSpacing: 0.6
-                        topPadding: Math.max(0, (28 - contentHeight) / 2)
-                    }
+                    id: seriesFlow
+                    Layout.preferredWidth: headerGrid.columns === 3 ? Math.max(implicitWidth, titleRow.implicitWidth) : Math.min(implicitWidth, headerGrid.width)
+                    Layout.alignment: headerGrid.columns === 3 ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignHCenter | Qt.AlignVCenter
+                    spacing: 8
 
                     Repeater {
                         model: panel.seriesModel
@@ -127,56 +153,6 @@ Rectangle {
                     }
                 }
             }
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8
-
-            WinButton {
-                width: 118
-                height: 34
-                iconName: panel.frozen ? Icons.play : Icons.pause
-                text: panel.frozen ? I18n.t("common.resume", "Resume") : I18n.t("common.freeze", "Freeze")
-                isDanger: panel.frozen
-                onClicked: panel.freezeToggled()
-            }
-
-            WinButton {
-                width: 104
-                height: 34
-                iconName: panel.panMode ? Icons.hand : Icons.pinPoint
-                text: panel.panMode ? I18n.t("common.pan", "Pan") : I18n.t("common.select", "Select")
-                isAccent: !panel.panMode
-                enabled: panel.frozen
-                onClicked: panel.panModeToggled()
-            }
-
-            WinButton {
-                width: 104
-                height: 34
-                iconName: Icons.refresh
-                text: I18n.t("common.reset", "Reset")
-                enabled: panel.frozen
-                onClicked: panel.resetRequested()
-            }
-            WinButton {
-                height: 34
-                text: I18n.t("common.autoscaleY", "Autoscale Y")
-                checkable: true
-                checked: panel.autoScaleY
-                isAccent: checked
-                onToggled: panel.autoScaleY = checked
-            }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: panel.frozen ? I18n.t("sensor.chartInteractive", "Interactive navigation enabled") : I18n.t("sensor.chartLive", "Live follow mode")
-            color: panel.frozen ? Theme.accent : Theme.mutedText
-            font.pixelSize: 10
-            visible: panel.livePlotAvailable && panel.width >= 420
-            horizontalAlignment: Text.AlignRight
         }
 
         Item {

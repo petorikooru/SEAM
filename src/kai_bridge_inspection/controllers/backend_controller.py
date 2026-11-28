@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
@@ -40,16 +41,26 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest, QTcpSocket
 from PySide6.QtWidgets import QFileDialog
 
 from kai_bridge_inspection.application.paths import ApplicationPaths
-from kai_bridge_inspection.domain.errors import ConfigurationError, TelemetryStorageError
+from kai_bridge_inspection.domain.errors import ConfigurationError, MqttConnectionError, TelemetryStorageError
 from kai_bridge_inspection.domain.models import HistoricalQuery, LocationRecord, SensorRecord
+from kai_bridge_inspection.logging.configuration import set_console_debug
+from kai_bridge_inspection.mqtt.discovery import (
+    MQTT_PROTOCOLS,
+    BeanDeviceDetection,
+    discover_beandevices,
+    discovery_subscription,
+)
 from kai_bridge_inspection.nodered.beanair_routes import (
+    BeanAirBroker,
+    beanair_diagnostic_streams,
     beanair_mac,
     beanair_route_path,
     provision_beanair_flow,
+    remove_beanair_flow,
 )
 from kai_bridge_inspection.settings.configuration import (
     export_configuration,
@@ -60,6 +71,7 @@ from kai_bridge_inspection.settings.influx import (
     INFLUX_SETUP_REQUIRED,
     InfluxConnection,
     load_influx_connection,
+    resolve_influxd,
     save_influx_connection,
 )
 from kai_bridge_inspection.settings.repository import (
@@ -67,6 +79,7 @@ from kai_bridge_inspection.settings.repository import (
     SettingsRepository,
     sensor_acquisition_mode,
 )
+from kai_bridge_inspection.settings.scan_credentials import influx_web_password, scan_password
 from kai_bridge_inspection.telemetry.history_range import HistoryPreview, nemosense_clock_offset_ms
 from kai_bridge_inspection.telemetry.influx_repository import InfluxTelemetryRepository
 from kai_bridge_inspection.telemetry.legacy_import import import_legacy_telemetry
@@ -111,7 +124,14 @@ class BackendController(QObject):
     _legacyImportFinished = Signal(str, str)
     legacyImportNotification = Signal(str, str, str)
     influxSettingsChanged = Signal()
+    influxLauncherChanged = Signal()
+    influxLaunchFinished = Signal(str, str)
+    influxWorkspaceReady = Signal(str, str)
     influxTestFinished = Signal(int, bool, str)
+    influxConnectionStatusChanged = Signal()
+    _influxStatusFinished = Signal(str)
+    influxWebPasswordLoaded = Signal(str, str, str, bool)
+    influxWebPasswordSaved = Signal(str, str, bool)
     historyMetricsReady = Signal(int, "QVariantList")
     _historyMetricsCompleted = Signal(int, "QVariantList")
     historyProgress = Signal(int, int)
@@ -119,8 +139,14 @@ class BackendController(QObject):
     historyArchiveChanged = Signal()
     historyReady = Signal(int, "QVariantList")
     _historyCompleted = Signal(int, "QVariantList")
-    beanAirRouteReady = Signal(int, str, str, str)
+    beanDeviceScanReady = Signal("QVariantList", str)
+    _beanScanCompleted = Signal(object, object, str)
+    beanScanPasswordLoaded = Signal(str, str, str, bool, str, bool)
+    beanScanPasswordSaved = Signal(bool)
+    beanAirRouteReady = Signal(int, str, str, str, "QVariantList")
+    sensorDeleted = Signal(str)
     nodeRedConfigChanged = Signal()
+    serviceLaunchChanged = Signal()
     nodeRedBindingsChanged = Signal()
     mqttConfigChanged = Signal()
     mqttBrokersChanged = Signal()
@@ -146,7 +172,24 @@ class BackendController(QObject):
     ) -> None:
         super().__init__(parent)
         self._otac_network = QNetworkAccessManager(self)
+        self._influx_launch_busy = False
+        self._influx_external_running = False
+        self._influx_health_pending = False
+        self._influx_process: subprocess.Popen[bytes] | None = None
+        self._influx_process_port = 0
+        self._influx_start_target: QUrl | None = None
+        self._influx_stop_deadline: float | None = None
+        self._services_stopping = False
+        self._influx_monitor = QTimer(self, interval=350)
+        self._influx_monitor.timeout.connect(self._check_influx_process)
         self._beanair_route_request = 0
+        self._sensor_deletions: set[str] = set()
+        self._credential_store_closed = False
+        self._credential_store = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-keyring")
+        self._bean_scan_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-bean-scan")
+        self._bean_scan_job: tuple[Event, BeanAirBroker] | None = None
+        self._bean_scan_result: tuple[dict[str, BeanDeviceDetection], BeanAirBroker] | None = None
+        self._beanScanCompleted.connect(self._finish_bean_device_scan, Qt.ConnectionType.QueuedConnection)
         self.paths = paths
         self.settings = settings
         self.daemon_controller = daemon_controller
@@ -156,6 +199,9 @@ class BackendController(QObject):
         self._influx_test_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-influx-test")
         self._influx_test: Future[None] | None = None
         self._influx_test_request = 0
+        self._influx_connection_status = "unconfigured"
+        self._influx_status_pending = False
+        self._influxStatusFinished.connect(self._set_influx_connection_status, Qt.ConnectionType.QueuedConnection)
         self._influx_restart_required = False
         self._legacy_import_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-legacy-import")
         self._legacy_import_cancel = Event()
@@ -222,11 +268,14 @@ class BackendController(QObject):
         self.settings.set_setting("setup_completed", "true")
 
     @Slot(result="QVariantMap")
-    def setupSoftware(self) -> dict[str, bool]:
+    def setupSoftware(self) -> dict[str, bool | str]:
+        node = shutil.which("node")
+        node_red = shutil.which("node-red")
+        influx = resolve_influxd(self.settings.get_setting("influxd_executable"))
         return {
-            "node": shutil.which("node") is not None,
-            "nodeRed": shutil.which("node-red") is not None,
-            "influx": shutil.which("influxd") is not None,
+            "node": node is not None, "nodePath": node or "",
+            "nodeRed": node_red is not None, "nodeRedPath": node_red or "",
+            "influx": influx is not None, "influxPath": str(influx) if influx else "",
         }
 
     @Slot(result=str)
@@ -296,7 +345,9 @@ class BackendController(QObject):
             return str(exc)
         self._refresh_sensor_mapping()
         self._render_timer.setInterval(max(50, int(self.settings.get_setting("ui_refresh_ms", "100"))))
+        set_console_debug(self.getDebugPrint())
         self.nodeRedConfigChanged.emit()
+        self.serviceLaunchChanged.emit()
         self.locationAdded.emit()
         self.sensorAdded.emit()
         self.configurationImported.emit()
@@ -380,6 +431,348 @@ class BackendController(QObject):
             if requested:
                 return str(Path(requested).expanduser())
         return str(self.paths.data_dir)
+
+    @Property(bool, notify=influxLauncherChanged)
+    def influxLaunchBusy(self) -> bool:
+        return self._influx_launch_busy
+
+    @Property(bool, notify=influxLauncherChanged)
+    def influxProcessRunning(self) -> bool:
+        return self._influx_process is not None and self._influx_process.poll() is None
+
+    @Property(bool, notify=influxLauncherChanged)
+    def influxExternalRunning(self) -> bool:
+        return self._influx_external_running and not self.influxProcessRunning
+
+    @Property(int, notify=influxLauncherChanged)
+    def influxManagedPort(self) -> int:
+        if self.influxProcessRunning:
+            return self._influx_process_port
+        return self._influx_start_target.port() if self._influx_start_target is not None else 0
+
+    @staticmethod
+    def _local_influx_port(url: QUrl) -> int:
+        if (url.isValid() and url.scheme() == "http" and url.path() in {"", "/"}
+                and url.host().lower() in {"localhost", "127.0.0.1", "::1"}
+                and not url.userInfo() and not url.hasQuery() and not url.hasFragment()):
+            return url.port(80)
+        return 0
+
+    def _preferred_influx_endpoint(self) -> QUrl:
+        url = str(self.influxConnectionDetails()["url"]) or self.influxWebPreferences().get("endpoint", "")
+        return QUrl(url)
+
+    def _probe_influx_health(self, target: QUrl, finished: Callable[[bool], None]) -> None:
+        health_url = QUrl(target)
+        health_url.setPath("/health")
+        request = QNetworkRequest(health_url)
+        request.setTransferTimeout(1000)
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
+        reply = self._otac_network.get(request)
+
+        def received() -> None:
+            status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            payload = bytes(reply.readAll())
+            reply.deleteLater()
+            try:
+                health = json.loads(payload) if len(payload) < 16384 else None
+            except (ValueError, UnicodeError):
+                health = None
+            finished(status in (200, 503) and isinstance(health, dict) and health.get("name") == "influxdb")
+
+        reply.finished.connect(received)
+
+    @Slot()
+    def refreshInfluxProcessStatus(self) -> None:
+        if self._influx_health_pending or self._influx_launch_busy or self.influxProcessRunning:
+            return
+        self._influx_health_pending = True
+
+        def finished(running: bool) -> None:
+            self._influx_health_pending = False
+            if not self._influx_launch_busy and not self.influxProcessRunning and self._influx_external_running != running:
+                self._influx_external_running = running
+                self.influxLauncherChanged.emit()
+
+        self._probe_influx_health(self._influx_launcher_endpoint(), finished)
+
+    def _check_influx_process(self) -> None:
+        process = self._influx_process
+        if process is None:
+            self._influx_monitor.stop()
+            return
+        stopped = process.poll() is not None
+        deadline = self._influx_stop_deadline
+        if stopped:
+            self._influx_monitor.stop()
+            self._influx_process = None
+            self._influx_process_port = 0
+            if self._influx_start_target is not None:
+                self._finish_influx_start(self._influx_start_target, "failed", str(self.paths.data_dir / "influxd.log"))
+                return
+        elif deadline is None or time.monotonic() < deadline:
+            return
+        self._influx_stop_deadline = None
+        self._influx_launch_busy = False
+        self.influxLauncherChanged.emit()
+        status = ("stopped" if deadline is not None else "exited") if stopped else "stopTimeout"
+        self.influxLaunchFinished.emit(status, str(self.paths.data_dir / "influxd.log"))
+
+    @Slot()
+    def stopInfluxDB(self) -> None:
+        if self._influx_start_target is not None:
+            self._finish_influx_start(self._influx_start_target, "cancelled")
+        process = self._influx_process
+        if process is None or process.poll() is not None or self._influx_stop_deadline is not None:
+            return
+        try:
+            process.terminate()
+        except OSError:
+            self.influxLaunchFinished.emit("stopFailed", "")
+            self._check_influx_process()
+            return
+        self._influx_stop_deadline = time.monotonic() + 10.0
+        self._influx_launch_busy = True
+        self.influxLauncherChanged.emit()
+
+    @Slot(result="QVariantMap")
+    def influxExecutableDetails(self) -> dict[str, str]:
+        override = self.settings.get_setting("influxd_executable")
+        executable = resolve_influxd(override)
+        return {"override": override, "resolved": str(executable) if executable else ""}
+
+    @Slot(str, result=str)
+    def setInfluxExecutable(self, file_url: str) -> str:
+        path = QUrl(file_url).toLocalFile() if file_url else ""
+        if file_url and (not path or resolve_influxd(path) is None):
+            return "Choose a local InfluxDB server executable (influxd)."
+        self.settings.set_setting("influxd_executable", path)
+        self.influxLauncherChanged.emit()
+        return ""
+
+    def _influx_launcher_endpoint(self) -> QUrl:
+        target = self._preferred_influx_endpoint()
+        return target if self._local_influx_port(target) else QUrl("http://127.0.0.1:8086/")
+
+    @Slot()
+    def runInfluxDB(self) -> None:
+        if self.influxLaunchLocally and not self._influx_launch_busy and not self.influxProcessRunning:
+            self._ensure_local_influx(self._influx_launcher_endpoint())
+
+    @Slot(str, result=bool)
+    def influxWorkspaceIsManaged(self, endpoint: str) -> bool:
+        port = self._local_influx_port(QUrl(endpoint))
+        return bool(port and port == self.influxManagedPort)
+
+    @Slot(str)
+    def connectInfluxWorkspace(self, endpoint: str) -> None:
+        target = QUrl(endpoint)
+        if not self.influxLaunchLocally or not self._local_influx_port(target):
+            self.influxWorkspaceReady.emit(endpoint, "")
+            return
+        self._ensure_local_influx(target)
+
+    @Slot(str)
+    def disconnectInfluxWorkspace(self, endpoint: str) -> None:
+        if self.influxWorkspaceIsManaged(endpoint):
+            self.stopInfluxDB()
+
+    def _finish_influx_start(self, target: QUrl, status: str, detail: str = "") -> None:
+        self._influx_start_target = None
+        self._influx_launch_busy = False
+        self.influxLauncherChanged.emit()
+        self.influxLaunchFinished.emit(status, detail)
+        error = {
+            "cancelled": "InfluxDB connection cancelled.",
+            "missing": "Could not find influxd. Choose the executable in Settings.",
+            "inUse": f"Another service is already using port {detail}.",
+            "differentPort": "Stop the InfluxDB process started by SEAM before changing its port.",
+            "failed": f"Could not start InfluxDB. Check the log: {detail}",
+            "timeout": f"InfluxDB did not become ready. Check the log: {detail}",
+        }.get(status, "")
+        if error and status != "cancelled":
+            LOGGER.warning("%s", error)
+        self.influxWorkspaceReady.emit(bytes(target.toEncoded()).decode("ascii"), error)
+        if status in {"started", "externalRunning"}:
+            self.refreshInfluxConnectionStatus()
+
+    def _ensure_local_influx(self, target: QUrl) -> None:
+        if self._services_stopping:
+            return
+        prior = self._influx_start_target
+        port = self._local_influx_port(target)
+        target.setPort(port)
+        target.setPath("/")
+        if self._influx_launch_busy:
+            if prior == target:
+                return
+            self.influxWorkspaceReady.emit(bytes(target.toEncoded()).decode("ascii"),
+                                          "InfluxDB is starting or stopping. Try again shortly.")
+            return
+
+        self._influx_start_target = target
+        self._influx_launch_busy = True
+        self.influxLauncherChanged.emit()
+        log_path = self.paths.data_dir / "influxd.log"
+        deadline = time.monotonic() + 20.0
+
+        def finish(status: str, detail: str = "") -> None:
+            if self._influx_start_target is target:
+                self._finish_influx_start(target, status, detail)
+
+        def poll() -> None:
+            if self._influx_start_target is target:
+                self._probe_influx_health(target, ready)
+
+        def ready(running: bool) -> None:
+            if self._influx_start_target is not target:
+                return
+            if running:
+                finish("started", str(log_path))
+            elif time.monotonic() >= deadline:
+                finish("timeout", str(log_path))
+            else:
+                QTimer.singleShot(350, self, poll)
+
+        def launch() -> None:
+            if self._influx_start_target is not target:
+                return
+            if not self.influxLaunchLocally:
+                finish("cancelled")
+                return
+            executable = resolve_influxd(self.settings.get_setting("influxd_executable"))
+            if executable is None:
+                finish("missing")
+                return
+            bind_host = "[::1]" if target.host() == "::1" else "127.0.0.1"
+            try:
+                with log_path.open("ab") as log:
+                    process = subprocess.Popen(
+                        [str(executable), "--http-bind-address", f"{bind_host}:{port}"], cwd=executable.parent,
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                        start_new_session=os.name != "nt",
+                        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                    )
+            except OSError:
+                finish("failed", str(log_path))
+                return
+            self._influx_process = process
+            self._influx_process_port = port
+            self._influx_monitor.start()
+            poll()
+
+        def after_health_check(running: bool) -> None:
+            if self._influx_start_target is not target:
+                return
+            self._influx_external_running = running and not self.influxProcessRunning
+            if running:
+                finish("externalRunning" if self._influx_external_running else "started", str(log_path))
+                return
+            if self.influxProcessRunning:
+                if port == self._influx_process_port:
+                    poll()
+                else:
+                    finish("differentPort")
+                return
+            probe = QTcpSocket(self)
+            timer = QTimer(probe, interval=500, singleShot=True)
+
+            def port_checked(occupied: bool) -> None:
+                timer.stop()
+                probe.blockSignals(True)
+                probe.abort()
+                probe.deleteLater()
+                if occupied:
+                    finish("inUse", str(port))
+                else:
+                    launch()
+
+            probe.connected.connect(lambda: port_checked(True))
+            timer.timeout.connect(lambda: port_checked(False))
+            timer.start()
+            probe.connectToHost(target.host(), port)
+
+        self._probe_influx_health(target, after_health_check)
+
+    @Property(str, notify=influxConnectionStatusChanged)
+    def influxConnectionStatus(self) -> str:
+        return self._influx_connection_status
+
+    @Slot(str)
+    def _set_influx_connection_status(self, status: str) -> None:
+        self._influx_status_pending = False
+        if self._influx_connection_status != status:
+            self._influx_connection_status = status
+            self.influxConnectionStatusChanged.emit()
+
+    @Slot()
+    def refreshInfluxConnectionStatus(self) -> None:
+        if not self.influxConfigured or self._influx_status_pending:
+            return
+        if self._influx_test is not None and not self._influx_test.done():
+            return
+        if self._influx_connection_status == "unconfigured":
+            self._set_influx_connection_status("checking")
+        self._influx_status_pending = True
+        future = self._influx_test_executor.submit(self.telemetry_repository.test_connection)
+
+        def finished(result: Future[None]) -> None:
+            if result.cancelled():
+                return
+            self._influxStatusFinished.emit("connected" if result.exception() is None else "unreachable")
+
+        future.add_done_callback(finished)
+
+    @Slot(result="QVariantMap")
+    def influxWebPreferences(self) -> dict[str, str]:
+        try:
+            stored = json.loads(self.settings.get_setting("influx_web_preferences", "{}"))
+        except ValueError:
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        host = str(stored.get("host", "127.0.0.1"))
+        port = str(stored.get("port", "8086"))
+        username = str(stored.get("username", ""))
+        return {"host": host, "port": port, "username": username, **self.influxWebEndpoint(host, port)}
+
+    @Slot(str, str, result="QVariantMap")
+    def influxWebEndpoint(self, host: str, port: str) -> dict[str, str]:
+        host, port = host.strip(), port.strip()
+        if host == "::1":
+            host = "[::1]"
+        url = QUrl(host if "://" in host else f"http://{host}")
+        if (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535
+                or not url.isValid() or not url.host() or url.scheme() not in {"http", "https"}
+                or url.userInfo() or url.hasQuery() or url.hasFragment()):
+            return {"error": "Enter a valid InfluxDB HTTP or HTTPS host and port."}
+        url.setPort(int(port))
+        url.setPath(url.path().rstrip("/") + "/")
+        return {"endpoint": bytes(url.toEncoded()).decode("ascii")}
+
+    @Slot(str, str, str, result="QVariantMap")
+    def saveInfluxWebPreferences(self, host: str, port: str, username: str) -> dict[str, str]:
+        result = self.influxWebEndpoint(host, port)
+        if "endpoint" in result:
+            self.settings.set_setting("influx_web_preferences", json.dumps({
+                "host": host.strip(), "port": port.strip(), "username": username.strip(),
+            }))
+        return result
+
+    @Slot(str, str)
+    def loadInfluxWebPassword(self, endpoint: str, username: str) -> None:
+        if self._credential_store_closed or not endpoint or not username:
+            return
+        future = self._credential_store.submit(influx_web_password, self.paths.settings_db, endpoint, username)
+        future.add_done_callback(lambda result: self.influxWebPasswordLoaded.emit(endpoint, username, *result.result()))
+
+    @Slot(str, str, str)
+    def saveInfluxWebPassword(self, endpoint: str, username: str, password: str) -> None:
+        if self._credential_store_closed or not endpoint or not username:
+            return
+        future = self._credential_store.submit(influx_web_password, self.paths.settings_db, endpoint, username, password)
+        future.add_done_callback(lambda result: self.influxWebPasswordSaved.emit(endpoint, username, result.result()[1]))
 
     @Property(bool, notify=influxSettingsChanged)
     def influxConfigured(self) -> bool:
@@ -470,6 +863,7 @@ class BackendController(QObject):
                 self.daemon_controller.startCollection()
         self._influx_restart_required = not self.telemetry_repository.uses_connection(candidate)
         self.influxSettingsChanged.emit()
+        self.refreshInfluxConnectionStatus()
         return ""
 
     @Slot()
@@ -514,7 +908,26 @@ class BackendController(QObject):
             self.notificationRaised.emit("Database error", str(exc))
 
     @Slot()
+    def startServices(self) -> None:
+        if self._services_stopping:
+            return
+        self.daemon_controller.start_local_node_red(self.nodeRedAddress, self.nodeRedPort)
+        target = self._preferred_influx_endpoint()
+        if self.influxLaunchLocally and self._local_influx_port(target):
+            self._ensure_local_influx(target)
+
+    @Slot()
     def stopServices(self) -> None:
+        if self._services_stopping:
+            return
+        self._services_stopping = True
+        self._influx_start_target = None
+        self._influx_monitor.stop()
+        self.daemon_controller.stopNodeRed()
+        self.cancelBeanDeviceScan()
+        self._bean_scan_executor.shutdown(wait=False, cancel_futures=True)
+        self._credential_store_closed = True
+        self._credential_store.shutdown(wait=False)
         self._history_cancel.set()
         self._stop_export.set()
         self._legacy_import_cancel.set()
@@ -523,11 +936,33 @@ class BackendController(QObject):
         self._history_executor.shutdown(wait=True, cancel_futures=True)
         self._archive_history_executor.shutdown(wait=True, cancel_futures=True)
         self._export_executor.shutdown(wait=True, cancel_futures=True)
-        self.daemon_controller.close()
+        try:
+            self.daemon_controller.close()
+        finally:
+            process = self._influx_process
+            if process is not None and process.poll() is None:
+                try:
+                    if self._influx_stop_deadline is None:
+                        process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    LOGGER.exception("Could not stop the InfluxDB process started by SEAM")
 
     @Slot(str, str, result=str)
     def getSetting(self, key: str, default_val: str = "") -> str:
         return self.settings.get_setting(key, default_val)
+
+    @Property(bool, notify=serviceLaunchChanged)
+    def nodeRedLaunchLocally(self) -> bool:
+        return self.settings.get_setting("nr_launch_local", "true") == "true"
+
+    @Property(bool, notify=serviceLaunchChanged)
+    def influxLaunchLocally(self) -> bool:
+        return self.settings.get_setting("influx_launch_local", "true") == "true"
 
     @Slot(str, str)
     def saveSetting(self, key: str, value: str) -> None:
@@ -539,6 +974,8 @@ class BackendController(QObject):
             "retention_days",
             "nr_address",
             "nr_port",
+            "nr_launch_local",
+            "influx_launch_local",
             "daemon_autostart",
             "daemon_stop_with_app",
             "ui_refresh_ms",
@@ -552,7 +989,11 @@ class BackendController(QObject):
             else:
                 self.daemon_controller.pauseCollection()
         elif key in {"retention_days", "debug_print"}:
+            if key == "debug_print":
+                set_console_debug(value == "true")
             self.daemon_controller.reloadSettings()
+        elif key in {"nr_launch_local", "influx_launch_local"}:
+            self.serviceLaunchChanged.emit()
 
     @Slot(result="QVariant")
     def getMqttBrokers(self) -> list[dict[str, object]]:
@@ -920,12 +1361,17 @@ class BackendController(QObject):
         location = self.settings.get_location(name)
         if location is None:
             return {}
+        sensors = self.settings.list_sensors(location.name)
         return {
             "name": location.name,
             "description": location.description,
             "lat": location.latitude,
             "lon": location.longitude,
-            "sensors": [sensor.name for sensor in self.settings.list_sensors(location.name)],
+            "sensors": [sensor.name for sensor in sensors],
+            "sensorCoordinates": [
+                {"name": sensor.name, "lat": sensor.latitude, "lon": sensor.longitude}
+                for sensor in sensors
+            ],
         }
 
     @Slot(result="QVariantMap")
@@ -938,6 +1384,19 @@ class BackendController(QObject):
             if sensor.location_name in terms:
                 terms[sensor.location_name].extend((sensor.name, sensor.description))
         return {name: " ".join(parts).lower() for name, parts in terms.items()}
+
+    @Slot(result="QVariantList")
+    def navigationCatalogue(self) -> list[dict[str, str]]:
+        locations = [
+            {"kind": "location", "name": row.name, "keywords": row.description}
+            for row in self.settings.list_locations()
+        ]
+        sensors = [
+            {"kind": "sensor", "name": row.name, "location": row.location_name,
+             "keywords": f"{row.device_id} {row.description}"}
+            for row in self.settings.list_sensors()
+        ]
+        return [*locations, *sensors]
 
     @Slot(result=list)
     def getLocationNames(self) -> list[str]:
@@ -1014,6 +1473,134 @@ class BackendController(QObject):
         path = Path(selected)
         return {"directory": str(path.parent), "name": path.name}
 
+    def _node_red_admin_endpoint(self, path: str) -> tuple[QUrl, str]:
+        address = self.settings.get_setting("nr_address", "127.0.0.1")
+        if address == "::1":
+            address = "[::1]"
+        url = QUrl(address if "://" in address else f"http://{address}")
+        if url.scheme() in {"ws", "wss"}:
+            url.setScheme("https" if url.scheme() == "wss" else "http")
+        port_text = self.settings.get_setting("nr_port", "1880")
+        port = int(port_text) if re.fullmatch(r"[0-9]{1,5}", port_text) else 0
+        if (
+            not url.isValid() or not url.host() or url.userInfo()
+            or url.scheme() not in {"http", "https"} or not 1 <= port <= 65535
+        ):
+            raise ConfigurationError("Configure the Node-RED editor address first.")
+        endpoint = QUrl()
+        endpoint.setScheme(url.scheme())
+        endpoint.setHost(url.host())
+        endpoint.setPort(port)
+        endpoint.setPath(url.path().rstrip("/") + path)
+        url = endpoint
+        token = os.environ.get("SEAM_NODE_RED_ADMIN_TOKEN", "").strip()
+        if token and url.scheme() != "https" and url.host().lower() not in {"localhost", "127.0.0.1", "::1"}:
+            raise ConfigurationError("Use HTTPS for a remote Node-RED editor when sending an Admin API token.")
+        if any(not 33 <= ord(char) <= 126 for char in token):
+            raise ConfigurationError("The Node-RED Admin API token has invalid characters.")
+        return url, token
+
+    @Slot(result="QVariantMap")
+    def beanScanPreferences(self) -> dict[str, object]:
+        try:
+            stored = json.loads(self.settings.get_setting("bean_scan_preferences", "{}"))
+        except ValueError:
+            return {}
+        return stored if isinstance(stored, dict) else {}
+
+    @Slot(str, str, str, bool, str, str)
+    def saveBeanScanPreferences(
+        self, host: str, port: str, username: str, tls: bool, topic: str, protocol: str,
+    ) -> None:
+        value = json.dumps({
+            "host": host, "port": port, "username": username, "tls": tls, "topic": topic, "protocol": protocol,
+        })
+        if value != self.settings.get_setting("bean_scan_preferences"):
+            self.settings.set_setting("bean_scan_preferences", value)
+
+    @Slot(str, str, str, bool)
+    def loadBeanScanPassword(self, host: str, port: str, username: str, tls: bool) -> None:
+        if self._credential_store_closed or not host or not username:
+            return
+        identity = (host.strip(), port, username, tls)
+        future = self._credential_store.submit(scan_password, self.paths.settings_db, identity)
+        future.add_done_callback(lambda result: self.beanScanPasswordLoaded.emit(*identity, *result.result()))
+
+    @Slot(str, str, str, bool, str)
+    def saveBeanScanPassword(self, host: str, port: str, username: str, tls: bool, password: str) -> None:
+        if self._credential_store_closed or not host or not username:
+            return
+        identity = (host.strip(), port, username, tls)
+        future = self._credential_store.submit(scan_password, self.paths.settings_db, identity, password)
+        future.add_done_callback(lambda result: self.beanScanPasswordSaved.emit(result.result()[1]))
+
+    @Slot(str, int, str, str, bool, str, str, result=str)
+    def scanBeanDevices(
+        self, host: str, port: int, username: str, password: str, tls: bool, topic_filter: str, protocol: str,
+    ) -> str:
+        host = host.strip().removeprefix("[").removesuffix("]")
+        if not re.fullmatch(r"[a-zA-Z0-9.:-]{1,253}", host) or not 1 <= port <= 65535:
+            return "Enter a broker hostname or IP address and a port between 1 and 65535."
+        if password and not username:
+            return "Enter the broker username for this password."
+        if protocol not in MQTT_PROTOCOLS:
+            return "Choose a supported MQTT protocol version."
+        if self._bean_scan_job is not None:
+            return "A device scan is already running."
+        try:
+            discovery_subscription(topic_filter)
+        except ValueError as exc:
+            return str(exc)
+
+        self._bean_scan_result = None
+        broker: BeanAirBroker = {
+            "host": host, "port": port, "username": username, "password": password, "tls": tls, "protocol": protocol,
+        }
+        cancelled = Event()
+        self._bean_scan_job = (cancelled, broker)
+        future = self._bean_scan_executor.submit(discover_beandevices, broker, topic_filter, cancelled)
+
+        def completed(result: Future[dict[str, BeanDeviceDetection]]) -> None:
+            if cancelled.is_set():
+                return
+            try:
+                devices = result.result()
+            except MqttConnectionError as exc:
+                self._beanScanCompleted.emit(cancelled, {}, str(exc))
+            except Exception:
+                self._beanScanCompleted.emit(cancelled, {}, "Could not complete the MQTT scan.")
+            else:
+                self._beanScanCompleted.emit(cancelled, devices, "")
+
+        future.add_done_callback(completed)
+        return ""
+
+    @Slot(object, object, str)
+    def _finish_bean_device_scan(
+        self, cancelled: Event, devices: dict[str, BeanDeviceDetection], error: str,
+    ) -> None:
+        job = self._bean_scan_job
+        if job is None or job[0] is not cancelled:
+            return
+        self._bean_scan_job = None
+        if devices:
+            self._bean_scan_result = (devices, job[1])
+        self.beanDeviceScanReady.emit([
+            {"mac": mac, "model": detection.model, "profile": detection.profile}
+            for mac, detection in sorted(devices.items())
+        ], error)
+
+    @Slot(result="QVariantMap")
+    def registeredBeanDevices(self) -> dict[str, str]:
+        return {sensor.device_id.upper(): sensor.name for sensor in self.settings.list_sensors()}
+
+    @Slot()
+    def cancelBeanDeviceScan(self) -> None:
+        self._bean_scan_result = None
+        if self._bean_scan_job is not None:
+            self._bean_scan_job[0].set()
+            self._bean_scan_job = None
+
     @Slot(str, result=str)
     def beanAirRoutePath(self, address: str) -> str:
         try:
@@ -1022,12 +1609,16 @@ class BackendController(QObject):
             return ""
 
     @Slot(str, str, bool, str, "QVariantList", result=int)
+    @Slot(str, str, bool, str, "QVariantList", bool, result=int)
     def provisionBeanAirRoute(
-        self, device_id: str, sensor_name: str, editing: bool, profile: str, streams: list[dict[str, str]]
+        self, device_id: str, sensor_name: str, editing: bool, profile: str,
+        streams: list[dict[str, str]], discovered: bool = False,
     ) -> int:
         self._beanair_route_request += 1
         request_id = self._beanair_route_request
         try:
+            if sensor_name in self._sensor_deletions:
+                raise ConfigurationError("Wait for sensor deletion to finish.")
             device = beanair_mac(device_id)
             self.settings._validate_identifier(sensor_name, "sensor name")
             path = beanair_route_path(device)
@@ -1049,35 +1640,48 @@ class BackendController(QObject):
                 if other_device == device:
                     raise ConfigurationError("This MAC address is already assigned to another sensor.")
 
-            address = self.settings.get_setting("nr_address", "127.0.0.1")
-            if address == "::1":
-                address = "[::1]"
-            url = QUrl(address if "://" in address else f"http://{address}")
-            if url.scheme() in {"ws", "wss"}:
-                url.setScheme("https" if url.scheme() == "wss" else "http")
-            port_text = self.settings.get_setting("nr_port", "1880")
-            port = int(port_text) if re.fullmatch(r"[0-9]{1,5}", port_text) else 0
-            if (
-                not url.isValid() or not url.host() or url.userInfo()
-                or url.scheme() not in {"http", "https"} or not 1 <= port <= 65535
-            ):
-                raise ConfigurationError("Configure the Node-RED editor address first.")
-            endpoint = QUrl()
-            endpoint.setScheme(url.scheme())
-            endpoint.setHost(url.host())
-            endpoint.setPort(port)
-            endpoint.setPath(url.path().rstrip("/") + "/flows")
-            url = endpoint
-            token = os.environ.get("SEAM_NODE_RED_ADMIN_TOKEN", "").strip()
-            if token and url.scheme() != "https" and url.host().lower() not in {"localhost", "127.0.0.1", "::1"}:
-                raise ConfigurationError("Use HTTPS for a remote Node-RED editor when sending an Admin API token.")
-            if any(not 33 <= ord(char) <= 126 for char in token):
-                raise ConfigurationError("The Node-RED Admin API token has invalid characters.")
+            url, token = self._node_red_admin_endpoint("/flows")
+            discovered_broker = None
+            discovered_topic = None
+            if discovered:
+                scan = self._bean_scan_result
+                if scan is None or device not in scan[0]:
+                    raise ConfigurationError("Scan this device again before creating its route.")
+                discovered_topic = scan[0][device].topic
+                discovered_broker = scan[1]
+                if discovered_broker["username"] and url.scheme() != "https" and url.host().lower() not in {
+                    "localhost", "127.0.0.1", "::1",
+                }:
+                    raise ConfigurationError("Use HTTPS for remote Node-RED when sending broker credentials.")
         except (ConfigurationError, ValueError) as exc:
             message = str(exc)
-            QTimer.singleShot(0, lambda: self.beanAirRouteReady.emit(request_id, "", "", message))
+            QTimer.singleShot(0, lambda: self.beanAirRouteReady.emit(request_id, "", "", message, []))
             return request_id
 
+        diagnostics: list[dict[str, str]] = []
+
+        def transform(flows: list[dict[str, object]]) -> list[dict[str, object]] | None:
+            updated = provision_beanair_flow(flows, device, discovered_broker, discovered_topic)
+            diagnostics[:] = [
+                stream for stream in beanair_diagnostic_streams(flows if updated is None else updated, device)
+                if stream["metric"] not in routes
+            ]
+            self.settings.validate_sensor_routes(
+                sensor_name, profile, {**routes, **{item["metric"]: item["path"] for item in diagnostics}}, "streaming",
+            )
+            return updated
+
+        def finish(message: str = "") -> None:
+            self.beanAirRouteReady.emit(request_id, device, path, message, [] if message else diagnostics)
+
+        self._update_node_red_flows(url, token, transform, finish)
+        return request_id
+
+    def _update_node_red_flows(
+        self, url: QUrl, token: str,
+        transform: Callable[[list[dict[str, object]]], list[dict[str, object]] | None],
+        finish: Callable[[str], None],
+    ) -> None:
         request = QNetworkRequest(url)
         request.setRawHeader(b"Node-RED-API-Version", b"v2")
         request.setRawHeader(b"Node-RED-Deployment-Type", b"nodes")
@@ -1087,9 +1691,6 @@ class BackendController(QObject):
                              QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
         if token:
             request.setRawHeader(b"Authorization", f"Bearer {token}".encode("ascii"))
-
-        def finish(message: str = "") -> None:
-            self.beanAirRouteReady.emit(request_id, device, path, message)
 
         def status_error(code: object) -> str:
             if code in (401, 403):
@@ -1116,15 +1717,18 @@ class BackendController(QObject):
                         or not all(isinstance(node, dict) for node in data["flows"])
                     ):
                         raise ConfigurationError("Node-RED did not return a versioned flow configuration.")
-                    updated = provision_beanair_flow(data["flows"], device)
+                    updated = transform(data["flows"])
                 except ConfigurationError as exc:
                     finish(str(exc))
+                    return
+                except OSError:
+                    finish("Could not load SEAM's bundled BeanDevice Streaming template.")
                     return
                 except (ValueError, TypeError, KeyError, AttributeError):
                     finish("Node-RED did not return a valid flow configuration.")
                     return
                 if updated is None:
-                    finish()
+                    finish("")
                     return
                 deployment = self._otac_network.post(
                     request, json.dumps({"rev": data["rev"], "flows": updated}).encode(),
@@ -1134,11 +1738,11 @@ class BackendController(QObject):
                     code = deployment.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
                     deployment.deleteLater()
                     if code in (200, 204):
-                        finish()
+                        finish("")
                     elif code == 409 and retry:
                         read_flows(False)
                     elif code == 409:
-                        finish("The Node-RED flows changed during setup. Try again after the other deployment completes.")
+                        finish("The Node-RED flows changed during the operation. Try again after the other deployment completes.")
                     else:
                         finish(status_error(code))
 
@@ -1147,7 +1751,6 @@ class BackendController(QObject):
             reply.finished.connect(loaded)
 
         read_flows(True)
-        return request_id
 
     @Slot(result="QVariantMap")
     def sensorProfiles(self) -> dict[str, object]:
@@ -1267,6 +1870,8 @@ class BackendController(QObject):
 
     @Slot(str, str, str, result=bool)
     def updateSensorMeta(self, old_name: str, new_name: str, new_desc: str) -> bool:
+        if old_name in self._sensor_deletions:
+            return False
         existing = self.settings.get_sensor(old_name)
         if existing is None:
             return False
@@ -1346,6 +1951,8 @@ class BackendController(QObject):
         streams: list[dict[str, str]], lat: float, lon: float, acquisition: str | None = None,
     ) -> bool:
         try:
+            if name in self._sensor_deletions:
+                raise ConfigurationError("Wait for sensor deletion to finish.")
             sensor = self.settings.get_sensor(name)
             if sensor is None:
                 return False
@@ -1458,11 +2065,54 @@ class BackendController(QObject):
 
     @Slot(str)
     def deleteSensor(self, name: str) -> None:
-        self.settings.delete_sensor(name)
-        self._live_metric_units.pop(name, None)
-        self._refresh_sensor_mapping()
-        self.sensorAdded.emit()
-        self.daemon_controller.reloadSettings()
+        if name in self._sensor_deletions:
+            return
+        sensor = self.settings.get_sensor(name)
+        if sensor is None:
+            return
+
+        def finish(error: str = "") -> None:
+            self._sensor_deletions.discard(name)
+            if error:
+                self.notificationRaised.emit("Sensor deletion failed", error)
+                return
+            current = self.settings.get_sensor(name)
+            if current is None:
+                return
+            if current.device_id != sensor.device_id or current.websocket_endpoint != sensor.websocket_endpoint:
+                self.notificationRaised.emit("Sensor deletion failed", "The sensor changed during deletion.")
+                return
+            try:
+                self.settings.delete_sensor(name)
+            except sqlite3.Error as exc:
+                self.notificationRaised.emit("Sensor deletion failed", str(exc))
+                return
+            self._live_metric_units.pop(name, None)
+            self._refresh_sensor_mapping()
+            self.sensorAdded.emit()
+            self.sensorDeleted.emit(name)
+            self.daemon_controller.reloadSettings()
+
+        if sensor_acquisition_mode(sensor.profile, sensor.trigger_mode) != "streaming":
+            finish()
+            return
+        try:
+            expected = beanair_route_path(sensor.device_id)
+        except ConfigurationError:
+            finish()
+            return
+        if sensor.websocket_endpoint.strip("/") != expected:
+            finish()
+            return
+        try:
+            url, token = self._node_red_admin_endpoint("/flows")
+        except ConfigurationError as exc:
+            finish(str(exc))
+            return
+        self._sensor_deletions.add(name)
+        self._update_node_red_flows(
+            url, token, lambda flows: remove_beanair_flow(flows, sensor.device_id), finish,
+        )
 
     @Slot(str, float, float, result=bool)
     def exportData(self, filepath: str, start_time: float, end_time: float) -> bool:

@@ -8,8 +8,8 @@ Node-RED owns MQTT and Sparkplug B processing.
 
 Create a bucket with the desired retention and create a token with read and
 write permission for that bucket. The first-run wizard guides fresh profiles through Node-RED and InfluxDB.
-To edit the InfluxDB connection directly, go to **Settings → Database
-Configuration → Configure InfluxDB**. The dialog links to the
+Enter the connection directly in **Settings → Database Configuration** or
+in the InfluxDB step of first setup. First setup links to the
 [InfluxDB 2.x installation guide](https://docs.influxdata.com/influxdb/v2/install/).
 
 1. Enter the server URL, organization, bucket, and API token.
@@ -49,6 +49,31 @@ tags preserve readings that share a timestamp. Batch tags add series cardinality
 Measure cardinality and query latency for the intended ingest rate and retention.
 Write failures raise a notification, and failed batches are not automatically
 replayed. InfluxDB can report a partial write if the bucket rejects some points.
+
+### Start a local InfluxDB server
+
+In **Settings → Database Configuration**, click the play icon inside the
+executable field to start InfluxDB. SEAM looks for `influxd` on PATH and in common installation folders. **Browse**
+saves a machine-specific executable path, and **Use auto-detect** clears it.
+The launcher checks whether a local service is already listening on the
+default port, 8086. It starts the selected executable with its normal
+configuration and writes startup output to `influxd.log` in the local app
+data directory. The icon changes to a square while the process is running. Click it to stop
+the process started by this SEAM session. The process can continue after
+SEAM closes. A local instance started outside this SEAM session appears
+as running in Settings and remains controlled by its original launcher.
+Use **Test connection** in the connection form to verify that the server and
+bucket are ready.
+
+### Open the InfluxDB workspace
+
+Select **InfluxDB** below **Node-RED** in the sidebar, or open it from the
+dashboard connection card. The default local address is `127.0.0.1:8086`.
+Press **Connect** to save the address and username and open the embedded
+InfluxDB UI. **Sign in** uses the supplied username and password at that
+endpoint. On Linux, the existing Secret Service keyring stores the web
+password when `secret-tool` and an unlocked keyring are available. The InfluxDB
+workspace login is separate from the API token used for telemetry.
 
 ## Transfer legacy SQLite recordings
 

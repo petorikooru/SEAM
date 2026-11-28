@@ -131,7 +131,6 @@ Rectangle {
             onTriggered: {
                 if (sidebarRoot.appBackend)
                     sidebarRoot.appBackend.deleteSensor(sidebarRoot.contextSensorName);
-                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {});
             }
         }
     }
@@ -144,6 +143,8 @@ Rectangle {
         property string tooltipText: labelText
         property bool active: false
         property int indent: 0
+        property bool treeChild: false
+        property bool lastTreeChild: false
         property bool subtle: false
         property bool expandable: false
         property bool expanded: false
@@ -157,6 +158,27 @@ Rectangle {
         hoverEnabled: true
 
         contentItem: Item {
+            Item {
+                visible: control.treeChild
+                x: sidebarRoot.collapsed ? 5 : 22
+                width: 7
+                height: parent.height
+
+                Rectangle {
+                    width: 1
+                    y: -3
+                    height: control.lastTreeChild ? parent.height / 2 + 3 : parent.height + 3
+                    color: Theme.borderLight
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.borderLight
+                }
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: sidebarRoot.collapsed ? 0 : 14 + control.indent
@@ -227,7 +249,8 @@ Rectangle {
             onTapped: control.rightClicked()
         }
 
-        ToolTip.visible: sidebarRoot.collapsed && control.hovered
+        Accessible.name: control.tooltipText
+        ToolTip.visible: (sidebarRoot.collapsed || control.treeChild) && control.hovered
         ToolTip.text: control.tooltipText
         ToolTip.delay: 450
     }
@@ -349,10 +372,24 @@ Rectangle {
         }
 
         NavButton {
+            iconText: Icons.database
+            labelText: "InfluxDB"
+            active: sidebarRoot.activePage === "influxdb"
+            onClicked: sidebarRoot.navigateRequested("influxdb", "pages/InfluxDB.qml", {})
+        }
+
+        NavButton {
             iconText: Icons.settings
             labelText: I18n.t("nav.settings", "Settings")
             active: sidebarRoot.activePage === "settings"
             onClicked: sidebarRoot.navigateRequested("settings", "pages/Settings.qml", {})
+        }
+
+        NavButton {
+            iconText: Icons.search
+            labelText: I18n.t("nav.scanDevice", "Scan Device")
+            active: sidebarRoot.activePage === "scanDevice"
+            onClicked: sidebarRoot.navigateRequested("scanDevice", "pages/ScanDevice.qml", {})
         }
 
         Rectangle {
@@ -438,6 +475,10 @@ Rectangle {
                             onClicked: sidebarRoot.navigateRequested("loc_" + locationDelegate.locationKey, "pages/Location.qml", {
                                 "locationName": locationDelegate.locationKey
                             })
+                            onDoubleClicked: {
+                                if (expandable)
+                                    expansionRequested();
+                            }
                             onExpansionRequested: locationDelegate.expanded = !locationDelegate.expanded
                             onRightClicked: {
                                 sidebarRoot.contextLocationKey = locationDelegate.locationKey;
@@ -445,40 +486,61 @@ Rectangle {
                             }
                         }
 
-                        ColumnLayout {
-                            visible: locationDelegate.expanded
+                        Item {
+                            id: sensorReveal
+                            property real revealHeight: locationDelegate.expanded ? sensorChildren.implicitHeight : 0
+
+                            visible: locationDelegate.expanded || revealHeight > 0
+                            enabled: locationDelegate.expanded
                             Layout.fillWidth: true
-                            spacing: 3
+                            Layout.preferredHeight: revealHeight
+                            clip: true
 
-                            Repeater {
-                                model: locationDelegate.sensors
-
-                                NavButton {
-                                    required property var modelData
-                                    iconText: Icons.sensor
-                                    labelText: String(modelData)
-                                    tooltipText: (locationDelegate.locationData.name || locationDelegate.locationKey) + " / " + labelText
-                                    indent: sidebarRoot.collapsed ? 0 : 14
-                                    active: sidebarRoot.activePage === "sensor_" + String(modelData)
-                                    subtle: !active
-                                    onClicked: sidebarRoot.navigateRequested("sensor_" + String(modelData), "pages/Sensor.qml", {
-                                        "sensorName": String(modelData)
-                                    })
-                                    onRightClicked: {
-                                        sidebarRoot.contextLocationKey = locationDelegate.locationKey;
-                                        sidebarRoot.contextSensorName = String(modelData);
-                                        sensorMenu.popup();
-                                    }
+                            Behavior on revealHeight {
+                                NumberAnimation {
+                                    duration: 180
+                                    easing.type: Easing.InOutCubic
                                 }
                             }
 
-                            NavButton {
-                                visible: !sidebarRoot.collapsed
-                                iconText: Icons.add
-                                labelText: I18n.t("nav.addSensor", "Add sensor")
-                                indent: 14
-                                subtle: true
-                                onClicked: sidebarRoot.addSensorRequested(locationDelegate.locationKey)
+                            ColumnLayout {
+                                id: sensorChildren
+                                width: parent.width
+                                spacing: 3
+
+                                Repeater {
+                                    model: locationDelegate.sensors
+
+                                    NavButton {
+                                        required property var modelData
+                                        required property int index
+                                        treeChild: true
+                                        lastTreeChild: index === locationDelegate.sensors.length - 1
+                                        iconText: Icons.sensor
+                                        labelText: String(modelData)
+                                        tooltipText: (locationDelegate.locationData.name || locationDelegate.locationKey) + " / " + labelText
+                                        indent: 20
+                                        active: sidebarRoot.activePage === "sensor_" + String(modelData)
+                                        subtle: !active
+                                        onClicked: sidebarRoot.navigateRequested("sensor_" + String(modelData), "pages/Sensor.qml", {
+                                            "sensorName": String(modelData)
+                                        })
+                                        onRightClicked: {
+                                            sidebarRoot.contextLocationKey = locationDelegate.locationKey;
+                                            sidebarRoot.contextSensorName = String(modelData);
+                                            sensorMenu.popup();
+                                        }
+                                    }
+                                }
+
+                                NavButton {
+                                    visible: !sidebarRoot.collapsed
+                                    iconText: Icons.add
+                                    labelText: I18n.t("nav.addSensor", "Add sensor")
+                                    indent: 14
+                                    subtle: true
+                                    onClicked: sidebarRoot.addSensorRequested(locationDelegate.locationKey)
+                                }
                             }
                         }
                     }

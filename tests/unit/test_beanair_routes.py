@@ -10,7 +10,11 @@ from threading import Thread
 import pytest
 
 from kai_bridge_inspection.domain.errors import ConfigurationError
-from kai_bridge_inspection.nodered.beanair_routes import provision_beanair_flow
+from kai_bridge_inspection.nodered.beanair_routes import (
+    beanair_diagnostic_streams,
+    provision_beanair_flow,
+    remove_beanair_flow,
+)
 
 _SOURCE = "0200000000000001"
 _TARGET = "0200000000000002"
@@ -42,19 +46,26 @@ def test_beanair_route_copies_only_the_required_streaming_pipeline() -> None:
     updated = provision_beanair_flow(flows, "02:00:00:00:00:00:00:02")
     assert updated is not None
     assert flows == originals == updated[:len(flows)]
-    tab, mqtt, parser, builder, sender, listener = updated[len(flows):]
+    tab, mqtt, parser, builder, sender, listener = updated[len(flows):len(flows) + 6]
     assert {entry["name"]: entry["value"] for entry in tab["env"]} == {
         "DEVICE_ID": _TARGET, "MQTT_TOPIC": f"{_TARGET}/STREAMING",
     }
     assert all(node["z"] == tab["id"] for node in (mqtt, parser, builder, sender))
     assert mqtt["broker"] == "broker" and mqtt["topic"] == "${MQTT_TOPIC}"
-    assert mqtt["wires"] == [[parser["id"]]]
+    diagnostics = next(node for node in updated if node.get("name") == "BeanDevice stream diagnostics")
+    assert mqtt["wires"] == [[parser["id"], diagnostics["id"]]]
+    assert len(beanair_diagnostic_streams(updated, _TARGET)) == 5
     assert parser["wires"] == [[builder["id"]]]
     assert builder["wires"] == [[sender["id"]]]
     assert sender["server"] == listener["id"]
     assert listener["path"] == f"/{_TARGET}/STREAMING"
     assert provision_beanair_flow(updated, _TARGET) is None
     assert provision_beanair_flow(updated, "0200000000000003") is not None
+    assert remove_beanair_flow(updated, _TARGET) == originals
+    assert remove_beanair_flow(updated, _SOURCE) is None
+    changed = [*updated, {"id": "custom", "z": tab["id"], "type": "debug"}]
+    with pytest.raises(ConfigurationError, match="additional nodes"):
+        remove_beanair_flow(changed, _TARGET)
 
 
 def test_beanair_route_reuses_a_matching_listener_and_rejects_conflicts() -> None:
@@ -130,7 +141,9 @@ try:
         if responses:
             break
         time.sleep(0.01)
-    assert responses == [(request, "0200000000000002", "0200000000000002/STREAMING", "")], responses
+    assert len(responses) == 1, responses
+    assert responses[0][:4] == (request, "0200000000000002", "0200000000000002/STREAMING", ""), responses
+    assert len(responses[0][4]) == 5, responses
 finally:
     backend.stopServices()
 """

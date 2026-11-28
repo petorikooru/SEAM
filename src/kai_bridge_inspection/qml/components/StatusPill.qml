@@ -13,9 +13,9 @@ Rectangle {
     implicitWidth: content.implicitWidth + 20
     implicitHeight: 28
     radius: 7
-    color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, Theme.darkMode ? 0.16 : 0.11)
-    border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.65)
-    border.width: 1
+    // color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, Theme.darkMode ? 0.16 : 0.11)
+    // border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.65)
+    color: accentColor
 
     RowLayout {
         id: content
@@ -25,16 +25,16 @@ Rectangle {
         LucideIcon {
             visible: pill.iconText.length > 0
             icon: pill.iconText
-            size: 11
-            color: pill.accentColor
+            size: 12
+            color: Theme.text
         }
 
         Text {
             text: pill.text
             font.family: Theme.fontFamily
-            font.pixelSize: 11
+            font.pixelSize: 12
             font.bold: true
-            color: pill.accentColor
+            color: Theme.text
         }
     }
 }

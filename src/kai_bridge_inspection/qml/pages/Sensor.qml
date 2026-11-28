@@ -355,10 +355,6 @@ Item {
                     onDeleteRequested: {
                         if (typeof backend !== "undefined")
                             backend.deleteSensor(page.sensorName);
-                        if (typeof root !== "undefined")
-                            root.activePage = "dashboard";
-                        if (typeof mainStack !== "undefined")
-                            mainStack.replace("Dashboard.qml");
                     }
                     onCancelRequested: {
                         page.isEditing = false;
@@ -369,7 +365,9 @@ Item {
                             return;
                         const success = backend.updateSensorMeta(page.sensorName, newName, newDescription);
                         if (success) {
-                            page.sensorName = newName;
+                            page.sensorName = newName.trim();
+                            if (typeof root !== "undefined")
+                                root.activePage = "sensor_" + page.sensorName;
                             page.isEditing = false;
                             page.loadData();
                         }
@@ -432,8 +430,7 @@ Item {
                     Layout.columnSpan: page.hasInclination ? 1 : motionChartsGrid.columns
                     objectName: "accelPanel"
                     titleText: I18n.t("sensor.accelerometer", "Accelerometer")
-                    subtitleText: I18n.t("sensor.accelerometerHelp", "Three-axis acceleration")
-                    iconText: Icons.chart
+                    iconText: Icons.axis3d
                     iconColor: Theme.info
                     frozen: page.isFrozen
                     panMode: page.accelPanMode
@@ -496,8 +493,7 @@ Item {
                     Layout.columnSpan: page.hasAcceleration ? 1 : motionChartsGrid.columns
                     objectName: "inclinoPanel"
                     titleText: I18n.t("sensor.inclinometer", "Inclinometer")
-                    subtitleText: I18n.t("sensor.inclinometerHelp", "Pitch and roll angles")
-                    iconText: Icons.pinPoint
+                    iconText: Icons.angle
                     iconColor: Theme.warning
                     frozen: page.isFrozen
                     panMode: page.inclPanMode

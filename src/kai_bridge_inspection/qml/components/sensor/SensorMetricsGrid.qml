@@ -21,7 +21,7 @@ GridLayout {
     readonly property color signalColor: ["lost", "bad", "down", "offline"].includes(signalState) ? Theme.danger : ["excellent", "good"].includes(signalState) ? Theme.success : ["ok", "fair", "weak"].includes(signalState) ? Theme.warning : Theme.subText
 
     Layout.fillWidth: true
-    columns: width > 1150 ? 4 : (width > 650 ? 2 : 1)
+    columns: (width > 1200 ? 5 : (width > 1000 ? 4 : (width > 800 ? 3 : (width > 650 ? 2 : 1))))
     columnSpacing: 12
     rowSpacing: 12
 

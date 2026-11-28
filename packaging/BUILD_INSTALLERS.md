@@ -1,6 +1,6 @@
 # KAI Bridge Inspection v5.2.0 installer build
 
-The generated bundle contains only the desktop application. End users do not need Python or PySide6. MQTT and Sparkplug dependencies are intentionally absent because Node-RED is deployed and maintained separately.
+The generated bundle contains only the desktop application. End users do not need Python or PySide6. The desktop bundle includes Paho MQTT for BeanDevice discovery. Node-RED provides the telemetry ingestion flows and Sparkplug decoder separately.
 
 PyInstaller is not a cross-compiler; build on the target operating system.
 

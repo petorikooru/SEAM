@@ -1,6 +1,6 @@
 # SEAM
 
-SEAM (Structure Evaluation and Acquisition Monitoring) is a PySide6/QML desktop dashboard whose telemetry boundary is Node-RED. Node-RED owns MQTT connectivity and Sparkplug B processing. The desktop receives validated `kai.telemetry.v1` JSON over WebSocket endpoints configured by sensor profile.
+SEAM (Structure Evaluation and Acquisition Monitoring) is a PySide6/QML desktop dashboard whose telemetry boundary is Node-RED. Node-RED owns telemetry MQTT connectivity and Sparkplug B processing. Scan Device uses a temporary desktop MQTT subscription to discover BeanDevices. The desktop receives validated `kai.telemetry.v1` JSON over WebSocket endpoints configured by sensor profile.
 
 ## Runtime architecture
 
@@ -20,7 +20,7 @@ Desktop application
 
 NemoSense uses one WebSocket for all metrics. BeanDevice Streaming uses one shared path for the selected channels. BeanDevice Periodic and Custom use separate paths for individual metrics. The application routes telemetry by `metric_name`.
 
-The desktop does not create an MQTT client, subscribe to MQTT topics, decode protobuf, or manage Sparkplug aliases/session state.
+The desktop receives ongoing telemetry through WebSockets. The temporary MQTT scan reads topic names and the BeanAir Streaming header for device identification.
 
 ## Requirements
 
@@ -58,7 +58,12 @@ On first launch with an unconfigured profile, SEAM guides you through
 checking for Node.js, Node-RED and InfluxDB, configuring both services, and
 reviewing the local data folder. Reopen the wizard from **Settings → Setup
 and configuration → Run first setup**. To edit the database connection
-directly, use **Settings → Database Configuration → Configure InfluxDB**.
+directly, use the connection fields in **Settings → Database Configuration**.
+
+If InfluxDB is installed locally, use the play icon in the executable field
+under **Settings → Database Configuration** to start the server. Use **Browse**
+to choose its executable or restore automatic discovery. The square icon
+stops the process started by this SEAM session.
 
 On Linux, the default local data folder is
 `~/.local/share/kai-bridge-inspection` (or `$XDG_DATA_HOME/kai-bridge-inspection`).
@@ -105,6 +110,14 @@ acquisition. Enter its 16-digit MAC and keep **Create the WebSocket route in
 Node-RED** selected. SEAM reuses an existing route or uses your deployed
 BeanAir Streaming flow to create `/<MAC>/STREAMING` and save the matching
 SEAM endpoint. See [Node-RED routing setup](nodered/README.md#automatic-beanair-streaming-routes-from-seam).
+
+To discover active BeanDevice Streaming sensors, open **Scan Device** below
+**Settings**, enter the MQTT broker settings, and click **Scan**. Select a
+location and click **Add** beside a MAC to open a prefilled sensor setup.
+The Node-RED workspace can start empty. Saving a newly discovered device
+deploys the bundled BeanDevice Streaming flow when no matching flow exists.
+See the [discovery setup](nodered/README.md#discover-active-beandevices-in-seam)
+for broker access and Node-RED authentication requirements.
 
 For manual routes, use the same case-sensitive `device_id` in the desktop and in Node-RED. Each path must be unique. The desktop trims leading and trailing slashes when storing paths and rejects an entire batch if the device or assigned metric does not match.
 
@@ -239,15 +252,33 @@ python -m json.tool nodered/flows/spbv1.0-kai-bridge.json > /dev/null
 - [Sparkplug-b](docs/sparkplug-b.md)
 - [Node-RED README](nodered/README.md)
 
-**Settings** groups appearance, language, and release updates on the left,
-and Node-RED, database, export, and collection options on the right. Small
+**Settings** groups Node-RED, database, export, and collection options on the
+left, with appearance, language, and release updates on the right. Small
 windows stack the groups vertically. The update check reads published stable
 GitHub releases. Windows x64 can open a verified installer when the release
 includes one.
 
-When connecting to a local Node-RED instance from the editor or stream controls,
-SEAM checks the configured port and starts the installed Node-RED command if
-needed. If the command is missing, the app offers the official installation
-guide. Node-RED uses its normal user directory and existing flows.
+On startup, SEAM checks its configured local Node-RED and InfluxDB addresses
+and starts any missing service whose executable it can find. Node-RED uses its
+normal user directory and existing flows. For InfluxDB, startup uses the
+telemetry URL first and falls back to the workspace address (port 8086 by
+default). SEAM launches InfluxDB for direct loopback HTTP addresses using the
+configured port and the executable from **Settings → Database Configuration**.
 
-On the **Node-RED** page, **Disconnect** closes the editor and pauses the desktop’s telemetry connection. Use **Connect to Node-RED** to resume in the current session.
+**Connect** in the InfluxDB workspace starts the local server if needed and
+opens the workspace once it responds. **Connect to Node-RED** similarly opens
+the flow editor and resumes the desktop telemetry connection. **Disconnect**
+in either workspace stops its SEAM-launched process. Closing SEAM stops both
+SEAM-launched processes. Services already running independently and remote
+services continue running.
+
+For an existing server, enter its host and port in the Node-RED or InfluxDB
+workspace, clear **Start local server when needed**, and connect. The two
+preferences are saved separately and also apply to loopback addresses used by
+local services or SSH tunnels. For a remote InfluxDB used to store telemetry,
+also save its URL, organization, bucket, and API token under **Settings →
+Database Configuration**.
+
+**Enable Console Debug Logs** takes effect immediately. With it off, SEAM keeps
+application logs in `desktop.log` in the application data folder. Locally
+launched Node-RED and InfluxDB write to `node-red.log` and `influxd.log`.

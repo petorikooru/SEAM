@@ -61,6 +61,10 @@ QtObject {
     readonly property color chartGrid: darkMode ? "#354A61" : "#D8E0EA"
     readonly property color chartLabel: subText
 
+    function locationGroupColor(index) {
+        return Qt.hsla((0.59 + Math.max(0, index) * 0.61803398875) % 1, 0.62, darkMode ? 0.53 : 0.43, 1);
+    }
+
     function applyTheme(name) {
         const normalized = name === "light" || name === "kaiLight" ? "light" : "dark";
         currentTheme = normalized;

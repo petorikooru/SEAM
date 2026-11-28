@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import ".."
+import "../common"
 
 Rectangle {
     id: tile
@@ -11,6 +12,8 @@ Rectangle {
     property string unit: ""
     property string caption: ""
     property string iconText: Icons.chart
+    property string openLabel: ""
+    signal openRequested()
     property color accentColor: Theme.accent
 
     Layout.fillWidth: true
@@ -53,6 +56,7 @@ Rectangle {
         }
 
         ColumnLayout {
+            id: tileContent
             Layout.fillWidth: true
             spacing: 4
 
@@ -68,10 +72,14 @@ Rectangle {
             RowLayout {
                 spacing: 6
                 Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
                     text: tile.value
                     color: Theme.text
                     font.family: Theme.fontFamily
-                    font.pixelSize: 25
+                    font.pixelSize: tile.openLabel ? 20 : 25
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 13
                     font.bold: true
                 }
                 Text {
@@ -95,6 +103,16 @@ Rectangle {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
+        }
+
+        IconButton {
+            visible: tile.openLabel.length > 0
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredHeight: tileContent.implicitHeight
+            buttonSize: 40
+            iconText: Icons.externalLink
+            tip: tile.openLabel
+            onClicked: tile.openRequested()
         }
     }
 }

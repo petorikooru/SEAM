@@ -10,16 +10,14 @@ import "../common"
 Popup {
     id: dialog
 
-    width: Math.min(880, Overlay.overlay ? Overlay.overlay.width - 40 : 880)
+    width: Math.min(1120, Overlay.overlay ? Overlay.overlay.width - 40 : 1120)
     height: Math.min(720, Overlay.overlay ? Overlay.overlay.height - 40 : 720)
     modal: true
     dim: true
     focus: true
     closePolicy: Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
-    Overlay.modal: Rectangle {
-        color: "#B8000000"
-    }
+    Overlay.modal: ModalShade {}
 
     property var appBackend: typeof backend !== "undefined" ? backend : null
     property real pinLat: -6.917464

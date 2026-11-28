@@ -13,9 +13,10 @@ Popup {
     height: parent ? Math.min(760, Math.max(parent.height - 48, 420)) : 760
     modal: true
     dim: true
-    Overlay.modal: Rectangle {
-        color: "#CC000000"
-    }
+    Overlay.modal: ModalShade {}
+    transformOrigin: Popup.Center
+    enter: DialogMotion {}
+    exit: DialogMotion { opening: false }
     anchors.centerIn: Overlay.overlay
 
     property string sensorName: ""

@@ -78,12 +78,6 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 7
 
-                    LucideIcon {
-                        icon: Icons.location
-                        color: Theme.accent
-                        size: Theme.iconSizeSmall
-                    }
-
                     Text {
                         text: card.sensorData.location_name || I18n.t("sensor.gnssPending", "GNSS pending")
                         color: Theme.subText

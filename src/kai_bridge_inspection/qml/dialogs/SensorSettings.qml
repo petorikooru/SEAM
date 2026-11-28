@@ -19,9 +19,7 @@ Popup {
     focus: true
     closePolicy: routeRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     anchors.centerIn: Overlay.overlay
-    Overlay.modal: Rectangle {
-        color: "#B8000000"
-    }
+    Overlay.modal: ModalShade {}
 
     property bool deviceTab: false
     property string sensorName: ""
@@ -46,14 +44,14 @@ Popup {
     Connections {
         target: dialog.appBackend
         enabled: dialog.opened
-        function onBeanAirRouteReady(request, deviceId, path, error) {
+        function onBeanAirRouteReady(request, deviceId, path, error, diagnostics) {
             if (request !== dialog.routeRequest)
                 return;
             dialog.routeRequest = 0;
             if (error)
                 saveError.text = error;
             else
-                dialog.saveSensor(deviceId, streamForm.values(path));
+                dialog.saveSensor(deviceId, streamForm.values(path).concat(Array.from(diagnostics)));
         }
         function onNotificationRaised(title, message) {
             if (title === "Sensor settings error")
@@ -68,33 +66,6 @@ Popup {
                 return value;
         }
         return fallback;
-    }
-
-    function fmtValue(value, suffix, decimals) {
-        if (value === undefined || value === null || value === "")
-            return "--";
-        const n = Number(value);
-        if (!isNaN(n))
-            return (decimals >= 0 ? n.toFixed(decimals) : n.toString()) + suffix;
-        return value.toString() + suffix;
-    }
-
-    function fmtLatency(value) {
-        if (value === undefined || value === null || value === "" || Number(value) < 0)
-            return "--";
-        const n = Number(value);
-        return n < 1 ? (n * 1000).toFixed(0) + " ms" : n.toFixed(2) + " s";
-    }
-
-    function statusColor(value) {
-        const text = String(value || "").toLowerCase();
-        if (text.indexOf("ok") >= 0 || text.indexOf("online") >= 0 || text.indexOf("connected") >= 0 || text === "1")
-            return Theme.success;
-        if (text.indexOf("warn") >= 0 || text.indexOf("connecting") >= 0 || text.indexOf("unknown") >= 0)
-            return Theme.warning;
-        if (text === "--" || text.length === 0)
-            return Theme.mutedText;
-        return Theme.danger;
     }
 
     function streamHealth() {
@@ -474,56 +445,6 @@ Popup {
             ColumnLayout {
                 width: parent.width
                 spacing: 14
-
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: dialog.width >= 980 ? 6 : (dialog.width >= 680 ? 3 : 2)
-                    columnSpacing: 10
-                    rowSpacing: 10
-
-                    SummaryCard {
-                        labelText: I18n.t("sensorSettings.nodeRedStream", "Node-RED stream")
-                        valueText: dialog.streamStatus()
-                        captionText: pick(["device_id"], I18n.t("sensorSettings.noDeviceId", "No device_id"))
-                        iconText: Icons.nodeRed
-                        accentColor: dialog.statusColor(valueText)
-                    }
-                    SummaryCard {
-                        labelText: I18n.t("sensor.battery", "Battery")
-                        valueText: fmtValue(pick(["BATTERY", "battery"], null), " %", 1)
-                        captionText: pick(["BAT_CHARGER_STATUS_LABEL", "BATTERY_CHARGER_LABEL"], I18n.t("sensorSettings.chargerUnknown", "Charger unknown"))
-                        iconText: Icons.battery
-                        accentColor: Number(pick(["BATTERY", "battery"], 0)) >= 20 ? Theme.success : Theme.warning
-                    }
-                    SummaryCard {
-                        labelText: I18n.t("sensor.signal", "Signal")
-                        valueText: fmtValue(pick(["CELLULAR_RSSI"], null), " dBm", 0)
-                        captionText: pick(["SIGNAL_STRENGTH_LABEL", "signal_strength_label"], I18n.t("sensorSettings.noLabel", "No label"))
-                        iconText: Icons.signal
-                        accentColor: Theme.info
-                    }
-                    SummaryCard {
-                        labelText: I18n.t("sensor.sampleRate", "Sample rate")
-                        valueText: fmtValue(pick(["inferred_sample_rate", "INFERRED_SAMPLE_RATE", "INFERED_SAMPLE_RATE", "sample_rate"], null), " Hz", 1)
-                        captionText: I18n.t("sensorSettings.inferred", "Inferred from telemetry")
-                        iconText: Icons.sampleRate
-                        accentColor: Theme.info
-                    }
-                    SummaryCard {
-                        labelText: I18n.t("sensorSettings.dataLatency", "Data latency")
-                        valueText: fmtLatency(pick(["DATA_LATENCY_SECONDS"], null))
-                        captionText: I18n.t("sensorSettings.deviceToStorage", "Device to storage")
-                        iconText: Icons.sync
-                        accentColor: Theme.warning
-                    }
-                    SummaryCard {
-                        labelText: I18n.t("sensorSettings.lostSamples", "Lost samples")
-                        valueText: fmtValue(pick(["ACC_LOST_SAMPLES_COUNT"], null), "", 0)
-                        captionText: I18n.t("sensorSettings.accelerometerCounter", "Accelerometer counter")
-                        iconText: Icons.chart
-                        accentColor: Number(pick(["ACC_LOST_SAMPLES_COUNT"], 0)) > 0 ? Theme.danger : Theme.success
-                    }
-                }
 
                 GridLayout {
                     Layout.fillWidth: true

@@ -220,7 +220,7 @@ ColumnLayout {
         labelText: I18n.t("sensorStreams.paths", "Node-RED WebSocket paths")
     }
 
-    CheckBox {
+    WinCheckBox {
         visible: !!form.managedPath
         checked: form.automaticRequested
         text: I18n.t("sensorStreams.provisionRoute", "Create the WebSocket route in Node-RED")

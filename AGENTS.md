@@ -15,7 +15,7 @@ The desktop uses **PySide6/QML**, **InfluxDB 2.x** for telemetry, and **SQLite**
 
 ## Non-negotiable architecture boundaries
 
-1. Keep MQTT connections, Sparkplug B protobuf decoding, aliases, and session state in Node-RED. Do not move them into the desktop runtime. Existing legacy MQTT modules are not permission to bypass this boundary.
+1. Keep ongoing MQTT telemetry connections, Sparkplug B protobuf decoding, aliases, and session state in Node-RED. The desktop may use a temporary Paho MQTT subscription for BeanDevice discovery. Discovery inspects MQTT topics and BeanAir Streaming header bytes for identification and never persists telemetry.
 2. Keep one WebSocket endpoint for all NemoSense metrics. BeanDevice Periodic and Custom use one endpoint per configured metric. BeanDevice Streaming uses one shared endpoint restricted to the selected profile’s metrics. Assign endpoints exclusively to one sensor and route widgets by `metric_name`.
 3. Validate schema, payload types, timestamps, and the match between configured endpoint, `device_id`, and the configured `metric_name` where applicable before persisting. Reject malformed or mismatched batches; do not partially save an invalid batch.
 4. Preserve the `kai.telemetry.v1` contract unless the coordinated Node-RED, desktop, docs, and tests changes explicitly introduce a versioned replacement.

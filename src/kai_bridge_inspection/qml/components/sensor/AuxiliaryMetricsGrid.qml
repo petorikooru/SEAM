@@ -35,7 +35,7 @@ GridLayout {
 
     visible: grid.additionalMetrics.length > 0
     Layout.fillWidth: true
-    columns: width > 1150 ? 4 : (width > 650 ? 2 : 1)
+    columns: (width > 1200 ? 5 : (width > 1000 ? 4 : (width > 800 ? 3 : (width > 650 ? 2 : 1))))
     columnSpacing: 12
     rowSpacing: 12
 

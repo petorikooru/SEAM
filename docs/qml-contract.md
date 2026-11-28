@@ -55,11 +55,20 @@ The existing start and finish signals still indicate when the worker is active.
 The progress callback indicates the channel being written and the number of rows
 processed so far, with a separate finalization stage.
 
-On an explicit Node-RED connection, `connectNodeRed(address, port)` probes a
-loopback endpoint before launching a locally installed instance. It emits
+Startup and `connectNodeRed(address, port)` probe the configured loopback
+endpoint before launching a locally installed instance. An explicit connection emits
 `nodeRedReady(endpoint, error)` and requests the installation dialog via
 `nodeRedInstallNeeded()` when the local runtime is missing. Remote addresses
-are opened directly.
+are opened directly. `nodeRedProcessActive` tracks a local probe or owned
+process. `stopNodeRed()` closes the telemetry connection and terminates the
+owned process. `stopDaemon()` disconnects telemetry streams.
+
+`nodeRedLaunchLocally` and `influxLaunchLocally` expose separately persisted
+workspace preferences with `serviceLaunchChanged` as their notify signal.
+Set them with `saveSetting("nr_launch_local", value)` and
+`saveSetting("influx_launch_local", value)`, using `"true"` or `"false"`.
+With local launch disabled, Connect uses the endpoint directly and startup
+skips the local launch, including for loopback addresses.
 
 ## InfluxDB connection setup
 
@@ -115,3 +124,35 @@ units for the latest Custom and BeanDevice readings.
 The Node-RED page forwards WebEngine upload and download requests to the
 application’s system file dialogs. Download selection includes the directory
 and filename, and cancellation rejects the pending request.
+
+## BeanDevice discovery
+
+`scanBeanDevices(host, port, username, password, tls, topicFilter, protocol)` starts an asynchronous
+Paho MQTT discovery scan and returns an immediate error string or an empty
+string. `beanDeviceScanReady(devices, error)` returns each observed MAC with its detected model and suggested profile, or an error. `cancelBeanDeviceScan()` cancels the temporary MQTT subscription.
+`registeredBeanDevices()` maps configured MACs to sensor names for the
+results list. Adding a result uses the existing BeanDevice provisioning and
+sensor save slots.
+
+The Settings launcher uses `influxExecutableDetails()` to display the
+locally resolved executable and any saved override. `setInfluxExecutable(fileUrl)`
+stores the selected executable or restores automatic detection for an empty
+URL. `runInfluxDB()` checks the configured local port before starting a
+managed process. The workspace uses `connectInfluxWorkspace(endpoint)` and
+waits for `influxWorkspaceReady(endpoint, error)` before opening the web view.
+`disconnectInfluxWorkspace(endpoint)` stops the managed service for that
+local endpoint. `influxManagedPort` and `influxWorkspaceIsManaged(endpoint)`
+inform the Disconnect button when startup has already launched a server.
+`influxLauncherChanged` updates the path display and process state.
+`stopInfluxDB()` stops the owned process from Settings, and
+`influxLaunchFinished(status, detail)` reports launcher outcomes.
+
+Automatic BeanAir provisioning returns the generated diagnostic routes as the
+fifth argument of `beanAirRouteReady`. Add Sensor and Sensor Settings merge these
+routes with the configured motion stream. `deleteSensor(name)` checks for managed
+Node-RED nodes on standard BeanDevice Streaming paths and emits
+`sensorDeleted(name)` after the catalogue removal succeeds.
+
+`getLocationData(name)` includes `sensorCoordinates` for map markers, as well
+as the existing sensor name list. The maps link each sensor's stored position to
+its location group and use the group color on both markers and lines.

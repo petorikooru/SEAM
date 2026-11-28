@@ -7,7 +7,7 @@ Item {
     id: root
 
     property bool frozen: false
-    property bool autoScaleY: true
+    property bool autoScaleY: false
     property bool panMode: true
     property string yAxisTitle: ""
     property real defaultYMin: -2

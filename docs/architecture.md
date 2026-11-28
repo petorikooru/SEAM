@@ -2,7 +2,7 @@
 
 ## Boundary
 
-Node-RED owns MQTT and Sparkplug B. The desktop owns sensor catalogue data, WebSocket clients, validation, persistence, historical queries, and presentation.
+Node-RED owns telemetry MQTT and Sparkplug B. The desktop uses a temporary Paho MQTT subscription for BeanDevice discovery. The desktop owns sensor catalogue data, WebSocket clients, validation, persistence, historical queries, and presentation.
 
 ## Data flow
 

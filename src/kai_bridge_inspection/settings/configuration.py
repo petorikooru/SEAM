@@ -27,6 +27,8 @@ _PREFERENCES = {
     "data_gathering": {"true", "false"},
     "nr_address": None,
     "nr_port": None,
+    "nr_launch_local": {"true", "false"},
+    "influx_launch_local": {"true", "false"},
     "ui_refresh_ms": None,
     "influx_url_hint": None,
     "influx_org_hint": None,
