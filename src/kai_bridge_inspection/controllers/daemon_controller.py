@@ -105,8 +105,10 @@ class DaemonController(QObject):
         self._reconnect_timer.setInterval(3_000)
         self._reconnect_timer.timeout.connect(self._ensure_connections)
         self._reconnect_timer.start()
+        self._initial_collection = QTimer(self, singleShot=True)
+        self._initial_collection.timeout.connect(self.startCollection)
         if self._settings.get_setting("data_gathering", "true") == "true":
-            QTimer.singleShot(0, self.startCollection)
+            self._initial_collection.start(0)
 
     @Property(str, notify=stateChanged)
     def state(self) -> str:
@@ -316,6 +318,7 @@ class DaemonController(QObject):
 
     @Slot()
     def stopDaemon(self) -> None:
+        self._initial_collection.stop()
         self._collection_enabled = False
         self._cancel_node_red_probe()
         self._close_sockets()
@@ -329,6 +332,7 @@ class DaemonController(QObject):
 
     @Slot()
     def startCollection(self) -> None:
+        self._initial_collection.stop()
         self._collection_enabled = True
         self._running = True
         self._state = "Connecting"
@@ -338,6 +342,7 @@ class DaemonController(QObject):
 
     @Slot()
     def pauseCollection(self) -> None:
+        self._initial_collection.stop()
         self._collection_enabled = False
         self._close_sockets()
         self._set_state("Paused", running=True, connected=False)

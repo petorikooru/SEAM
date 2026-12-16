@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication
 from kai_bridge_inspection.logging.configuration import configure_logging
 
 from .bootstrap import bootstrap_desktop
+from .workstation import Workstation
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 QML_DIR = PACKAGE_DIR / "qml"
@@ -48,15 +49,6 @@ def main() -> int:
         pass
 
     application = QApplication(sys.argv)
-    services = bootstrap_desktop()
-    debug = services.backend_controller.getDebugPrint()
-    configure_logging(
-        services.paths.desktop_log,
-        "desktop",
-        debug=debug,
-        console_enabled=debug,
-    )
-    qInstallMessageHandler(_log_qt_message)
     application.setApplicationName("SEAM")
     application.setDesktopFileName("seam")
     application.setOrganizationName("KAI")
@@ -66,6 +58,25 @@ def main() -> int:
     engine.addImportPath(str(PACKAGE_DIR))
 
     context = engine.rootContext()
+    workstation = Workstation(application)
+    context.setContextProperty("workstation", workstation)
+    application.aboutToQuit.connect(workstation.shutdown)
+    if workstation.role == "Client":
+        engine.loadFromModule("qml", "RemoteClient")
+        if not engine.rootObjects():
+            return 1
+        workstation.attach(engine.rootObjects()[0], None)
+        return application.exec()
+
+    services = bootstrap_desktop()
+    debug = services.backend_controller.getDebugPrint()
+    configure_logging(
+        services.paths.desktop_log,
+        "desktop",
+        debug=debug,
+        console_enabled=debug,
+    )
+    qInstallMessageHandler(_log_qt_message)
     context.setContextProperty("backend", services.backend_controller)
     context.setContextProperty("daemonController", services.daemon_controller)
     context.setContextProperty("applicationController", services.application_controller)
@@ -77,5 +88,6 @@ def main() -> int:
     engine.loadFromModule("qml", "Main")
     if not engine.rootObjects():
         return 1
+    workstation.attach(engine.rootObjects()[0], services.backend_controller)
     QTimer.singleShot(0, services.backend_controller, services.backend_controller.startServices)
     return application.exec()

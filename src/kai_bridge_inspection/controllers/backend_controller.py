@@ -936,6 +936,8 @@ class BackendController(QObject):
 
     def _prepare_shutdown(self) -> None:
         self._services_stopping = True
+        self._sensor_watch.stop()
+        self._render_timer.stop()
         self._influx_start_target = None
         self._influx_monitor.stop()
         self.daemon_controller.stopNodeRed()
@@ -1914,38 +1916,48 @@ class BackendController(QObject):
         profile: str, streams: list[dict[str, str]], acquisition: str = "periodic",
     ) -> bool:
         try:
-            normalized_device = self.settings.validate_node_red_device_id(device_id)
-            label = SENSOR_PROFILES[profile][0]
-            routes = self._sensor_routes(streams)
-            record = SensorRecord(
-                name=name.strip(),
-                description=description.strip(),
-                location_name=location_name,
-                broker_id=None,
-                mqtt_server="",
-                mqtt_port=1883,
-                mqtt_topic=f"nodered/{normalized_device}",
-                mqtt_username="",
-                password_env="",
-                device_id=normalized_device,
-                device_type=label,
-                sample_rate=250 if profile == "nemosense" else 0,
-                trigger_mode="Continuous" if profile == "nemosense" else self._bean_acquisition(profile, acquisition),
-                latitude=_DEFAULT_LAT,
-                longitude=_DEFAULT_LON,
-            )
-            success = self.settings.save_sensor(
-                record, profile=profile, routes=routes,
-                units=self._sensor_units(streams), icons=self._sensor_icons(streams),
-                create_only=True,
-            )
-            self._refresh_sensor_mapping()
-            self.sensorAdded.emit()
-            self.daemon_controller.reloadSettings()
+            success = self.storeProfileSensor(name, description, device_id, location_name, profile, streams, acquisition)
+            self.refreshProfileSensors()
             return success
         except Exception as exc:
             self.notificationRaised.emit("Sensor error", str(exc))
             return False
+
+    def refreshProfileSensors(self) -> None:
+        self._refresh_sensor_mapping()
+        self.sensorAdded.emit()
+        self.daemon_controller.reloadSettings()
+
+    def storeProfileSensor(
+        self, name: str, description: str, device_id: str, location_name: str,
+        profile: str, streams: list[dict[str, str]], acquisition: str = "periodic",
+    ) -> bool:
+        normalized_device = self.settings.validate_node_red_device_id(device_id)
+        label = SENSOR_PROFILES[profile][0]
+        routes = self._sensor_routes(streams)
+        record = SensorRecord(
+            name=name.strip(),
+            description=description.strip(),
+            location_name=location_name,
+            broker_id=None,
+            mqtt_server="",
+            mqtt_port=1883,
+            mqtt_topic=f"nodered/{normalized_device}",
+            mqtt_username="",
+            password_env="",
+            device_id=normalized_device,
+            device_type=label,
+            sample_rate=250 if profile == "nemosense" else 0,
+            trigger_mode="Continuous" if profile == "nemosense" else self._bean_acquisition(profile, acquisition),
+            latitude=_DEFAULT_LAT,
+            longitude=_DEFAULT_LON,
+        )
+        success = self.settings.save_sensor(
+            record, profile=profile, routes=routes,
+            units=self._sensor_units(streams), icons=self._sensor_icons(streams),
+            create_only=True,
+        )
+        return success
 
     @Slot(str, str, str, str, str, str, str, str, result=bool)
     def saveNewSensor(

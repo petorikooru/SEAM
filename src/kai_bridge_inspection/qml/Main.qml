@@ -44,6 +44,10 @@ ApplicationWindow {
             event.accepted = false;
             return;
         }
+        if (typeof workstation !== "undefined" && workstation.hideOnClose()) {
+            event.accepted = false;
+            return;
+        }
         const current = mainStack.currentItem;
         if (activePage === "scanDevice" && current && current.savePassword)
             current.savePassword();
@@ -52,6 +56,7 @@ ApplicationWindow {
             return;
         event.accepted = false;
         closingServices = true;
+        if (typeof workstation !== "undefined") workstation.endSharing();
         shutdownDialog.services = services.join(", ");
         shutdownDialog.open();
         appBackend.beginShutdown();
@@ -373,8 +378,57 @@ ApplicationWindow {
     property var notificationHistory: []
     property int notificationPeriod: 0
     property double notificationNow: Date.now()
-    readonly property var filteredNotifications: notificationPeriod === 0 ? notificationHistory
-        : notificationHistory.filter(entry => entry.time >= notificationNow - notificationPeriod * 3600000)
+    readonly property var filteredNotifications: {
+        const query = notificationSearch.text.trim().toLowerCase();
+        const since = notificationPeriod ? notificationNow - notificationPeriod * 3600000 : 0;
+        return notificationHistory.filter(entry => entry.time >= since &&
+            (!query || (Qt.formatDateTime(new Date(entry.time), "yyyy-MM-dd HH:mm:ss") + " " +
+                Qt.formatDateTime(new Date(entry.time), "dd MMM yyyy, HH:mm:ss") + " " +
+                entry.heading + " " + entry.detail).toLowerCase().includes(query)));
+    }
+
+    function clearNotifications() {
+        if (appBackend)
+            appBackend.saveSetting("notification_history", "[]");
+        notificationHistory = [];
+        latestNotification = null;
+        unreadNotifications = 0;
+        toastTimer.stop();
+        notificationRing.complete();
+        notificationSearch.clear();
+    }
+
+    WinDialog {
+        id: clearNotices
+        objectName: "clearNotices"
+        width: Math.min(parent.width - 2 * Theme.largeSpacing, 430)
+        title: qsTr("Delete all notifications?")
+        onAccepted: root.clearNotifications()
+        contentItem: ColumnLayout {
+            spacing: Theme.largeSpacing
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.subText
+                text: qsTr("All saved notifications will be deleted, including those hidden by filters. This cannot be undone.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.mediumSpacing
+                WinButton {
+                    text: qsTr("Cancel")
+                    focus: true
+                    onClicked: clearNotices.reject()
+                }
+                WinButton {
+                    iconName: Icons.trash
+                    text: qsTr("Delete all")
+                    isDanger: true
+                    onClicked: clearNotices.accept()
+                }
+            }
+        }
+    }
 
     function loadNotifications() {
         if (!appBackend)
@@ -835,10 +889,32 @@ ApplicationWindow {
                         root.notificationPeriod = [0, 1, 24, 168][index];
                     }
                 }
+                WinTextField {
+                    id: notificationSearch
+                    objectName: "notificationSearch"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("YYYY-MM-DD HH:mm or text")
+                    Accessible.name: qsTr("Search by local date, time or message")
+                    selectByMouse: true
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.filteredNotifications.length + " / " + root.notificationHistory.length
+                        color: Theme.subText
+                    }
+                    WinButton {
+                        iconName: Icons.trash
+                        text: qsTr("Clear all")
+                        enabled: root.notificationHistory.length > 0
+                        onClicked: clearNotices.open()
+                    }
+                }
                 Text {
                     visible: root.filteredNotifications.length === 0 && !root.exportInProgress
                         && !(root.appBackend && root.appBackend.legacyImportActive)
-                    text: I18n.t("notifications.empty", "No notifications yet")
+                    text: root.notificationHistory.length ? qsTr("No matches") : I18n.t("notifications.empty", "No notifications yet")
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.subText

@@ -15,6 +15,8 @@ Rectangle {
     property var seriesModel: []
     property bool frozen: false
     property bool autoScaleY: false
+    property bool inclination: false
+    readonly property int yLimit: rangePicker.limit
     property bool panMode: true
     property int staleSeconds: 0
     property bool hasLiveSamples: true
@@ -145,6 +147,8 @@ Rectangle {
 
                 Flow {
                     id: seriesFlow
+                    Accessible.role: Accessible.Grouping
+                    Accessible.name: I18n.t("common.visibleSeries", "Visible series")
                     Layout.preferredWidth: Math.min(implicitWidth, headerGrid.width)
                     Layout.row: 0
                     Layout.column: headerGrid.columns - 1
@@ -161,6 +165,11 @@ Rectangle {
                             checked: modelData.visible !== false
                             onToggled: panel.seriesToggled(index, checked)
                         }
+                    }
+                    MotionRange {
+                        id: rangePicker
+                        inclination: panel.inclination
+                        onActivated: panel.autoScaleY = false
                     }
                 }
             }

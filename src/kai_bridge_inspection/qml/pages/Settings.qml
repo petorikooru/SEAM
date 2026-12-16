@@ -60,11 +60,22 @@ Item {
         spacing: 24
         Layout.alignment: Qt.AlignTop
 
-        Text {
-            text: I18n.t("settings.title", "Settings")
-            font.pixelSize: 28
-            font.bold: true
-            color: Theme.text
+        RowLayout {
+            Layout.fillWidth: true
+            Text {
+                text: I18n.t("settings.title", "Settings")
+                font.pixelSize: 28
+                font.bold: true
+                color: Theme.text
+                Layout.fillWidth: true
+            }
+            Label {
+                text: typeof workstation !== "undefined" ? workstation.status : ""
+                color: Theme.subText
+                elide: Text.ElideRight
+                Layout.maximumWidth: page.width * 0.4
+            }
+            WorkstationButton {}
         }
 
         FadingScrollView {

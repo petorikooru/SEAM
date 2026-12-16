@@ -195,7 +195,10 @@ metric, add a Function output, a WebSocket listener, and a matching SEAM row.
 
 - Hover near a plotted point in a live or historical chart to see its series, value, and time.
 - Open **History** on a sensor to view stored numeric readings. Choose **1 hour** (the default), **24 hour**, **1 week**, **All data**, or **Custom**. Set a custom range with the local-time calendar and hour/minute controls, then click **Apply**. The end minute is included.
-- **Select** reloads stored readings for the dragged time interval. If a series exceeds 2,000 points, the dialog labels the sampled view and you can select a narrower interval. **Pan** moves within the loaded range and **Reset** restores the original overview. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. For motion metrics, **Full Y** shows ±8 g for acceleration or ±90° for inclination. **Autoscale Y** fits the visible readings and starts off by default. History opens to acceleration for accelerometer and combo profiles, or inclination for inclinometer profiles.
+- **Select** reloads stored readings for the dragged time interval. If a series exceeds 2,000 points, the dialog labels the sampled view and you can select a narrower interval. **Pan** moves within the loaded range and **Reset** restores the original overview. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. Choose **Acceleration** or **Inclination** and use the X/Y/Z or Pitch/Roll checkboxes to show or hide traces. This only changes the display, leaving exports intact.
+- On live and historical charts, use the range beside the checkboxes to select ±2, ±3 (default), ±4 or ±8 g, or ±45° (default) or ±90°. **Autoscale Y** fits visible readings within the selected limits. Picking a range switches back to fixed scale.
+- Dashboard, location and sensor maps show a shaded line linking nearby sensor positions in each group. This illustrates grouping, not a surveyed bridge path or a physical coverage radius.
+- History opens to acceleration for accelerometer and combo profiles, or inclination for inclinometer profiles.
 - Chart traces break across detected outages. Gray bands mark detected **Data loss** between readings or **No recorded data** at either end of the selected range. Hover for the local-time interval.
 - In **History**, **Export All Parameters** saves every stored reading for the sensor in the selected time range when using **Select**, or in the visible range otherwise, as **Split Excel workbooks (.zip)**, a single **Excel workbook (.xlsx)**, or **CSV**. For long, high-rate recordings, extract the ZIP and open its numbered workbooks individually. Each contains at most 200,000 readings. CSV is faster for large raw-data exports. Excel exports create one visible worksheet per metric, preserve exact UTC nanosecond timestamps as text, include a local-time column, and embed a native chart for numeric metrics. Charts are min/max-downsampled to keep workbooks responsive; the underlying worksheet retains every matching reading. Excel generation streams rows in constant-memory mode on the background export worker.
 - Open **Notifications** beside the window controls to see the latest 500 notices in the right sidebar. Notices, including local service starts and stops, are saved on this workstation. Filter by the last hour, day, or week. Sensor disconnect and reconnect notices track live telemetry activity. The first reading establishes a silent baseline.
@@ -281,3 +284,86 @@ Database Configuration**.
 **Enable Console Debug Logs** takes effect immediately. With it off, SEAM keeps
 application logs in `desktop.log` in the application data folder. Locally
 launched Node-RED and InfluxDB write to `node-red.log` and `influxd.log`.
+
+## Notifications and background operation
+
+Use the bell to search message text or local timestamps. For example, enter
+`2026-12-16`, `14:30` or `2026-12-16 14:30`. The time preset still applies.
+**Clear all** asks for confirmation and clears saved notices, including hidden
+matches. It leaves telemetry, running exports and imports alone.
+
+In **Settings → Workstation**, enable background operation and save. Closing
+the window now hides it if a tray is available. Right-click the SEAM icon
+for **Show SEAM**, **Start server**, **Stop server** and **Exit SEAM**.
+Stop disconnects collection and client access, and stops only local Node-RED
+and InfluxDB processes owned by SEAM. Wait for them to stop before restarting.
+External processes remain under their owner's control. Exit uses the regular
+shutdown path. Without a tray, closing exits. Background mode is a logged-in
+desktop feature and does not install a boot service.
+
+## Choosing a workstation role
+
+The default **Standalone** role preserves existing settings and starts no
+sharing listener. **Server** runs the same desktop with authenticated sharing.
+**Client** opens a separate reader and data entry window with no local
+collector, Node-RED, InfluxDB or local telemetry writes. Its tray can show
+or exit that client. Use **Workstation** in the client to change roles.
+Restart SEAM after changing the role, endpoint, port or environment keys.
+Use Exit SEAM if background mode is enabled.
+
+### Connect two computers on a private LAN
+
+Update both installations together. Run `uv sync --frozen` in each source
+checkout or rebuild both installers. The new encrypted protocol requires
+`cryptography` and does not accept the older plaintext client.
+
+1. In **Settings → Workstation → Server**, select **Generate** and **Copy**.
+   Save the settings, then restart SEAM. Paste the key into the client's
+   Workstation dialog alongside the server IP and port. Save and restart the
+   client. The app-generated key gives editor access. Generate and save a new
+   key, then restart the server to replace the old one. Use **Copy** without
+   generating to retrieve the saved key. Both installations store their keys
+   in local app settings. Existing environment keys remain available for
+   legacy setups and viewer access.
+2. In **Settings → Workstation → Server** choose the collector’s private
+   IPv4 address from the detected addresses or type it, for example
+   `192.168.1.20`. Choose a TCP port (default `8765`, range 1024–65535).
+   Save and restart. Check the listening address in Settings. An old server
+   configuration still listens locally until you explicitly save a LAN IP.
+   Use `127.0.0.1` for local access only.
+3. On the other PC choose **Workstation → Client**. Enter the same server
+   address and port, save and restart. Use Exit SEAM if the app is in the
+   tray. No SSH tunnel, reverse proxy or direct database connection is needed.
+   Existing WSS URLs remain supported when both endpoints are upgraded.
+4. If the catalog does not load, check the server status, matching access keys,
+   subnet connectivity and firewall. Allow only the chosen port from trusted
+   clients on the private network. Keep Node-RED and InfluxDB private.
+   If DHCP changes the address, update both workstations.
+
+Direct mode supports private IPv4 ranges 10/8, 172.16/12 and 192.168/16.
+The server binds only the selected interface. The WebSocket handshake and
+packet sizes are visible. Requests and replies use Fernet authenticated
+encryption with a fresh server challenge and client reply identifier per
+connection. Access keys are never sent. There is no forward secrecy or
+individual user attribution. Restrict access to trusted networks and operators.
+
+### Client workflow and limits
+
+Refresh the catalog and choose a sensor. Latest shows up to 200 metrics with
+optional five-second refresh. Click a row to select its metric. History reads
+a local start time and up to 24 hours, in pages of 500 readings. The server
+desktop retains the full charts, export and provisioning tools.
+
+Editors can add locations, sensors and numeric readings. Provide a unique
+device ID and an existing Node-RED path. This registers a sensor in the
+server catalog without deploying a flow. Remote creation supports NemoSense,
+BeanDevice Streaming and one-metric custom sensors. Configure periodic or
+multi-path devices on the server. Manual readings require an existing numeric
+metric, use its unit and server time, and are tagged manual in InfluxDB.
+They appear alongside collected data and can affect analytics. After a lost
+acknowledgment, check the server before resubmitting. There is no offline queue.
+
+These access keys are shared by role, with visibility across the whole catalog.
+Use only with trusted operators. Rotate a key by replacing it on the server
+and authorized clients, then restarting them. Switching roles does not migrate
+or merge pre-existing workstation data.

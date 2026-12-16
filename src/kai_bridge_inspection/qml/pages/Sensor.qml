@@ -484,9 +484,8 @@ Item {
                         frozen: page.isFrozen
                         panMode: page.accelPanMode
                         yAxisTitle: I18n.t("sensor.accelAxis", "Accel (g)")
-                        defaultYMin: -2
-                        defaultYMax: 2
-                        frozenYLimit: 8
+                        defaultYMin: -accelPanel.yLimit
+                        defaultYMax: accelPanel.yLimit
                         initialXMax: 60
                         seriesDefinitions: [
                             {
@@ -507,6 +506,7 @@ Item {
 
                 MotionChartPanel {
                     id: inclinoPanel
+                    inclination: true
                     staleSeconds: Math.max(0, Math.floor((page.freshnessNow - (page.inclineReceivedAt || page.monitoringStartedAt)) / 1000))
                     hasLiveSamples: page.inclineReceivedAt > 0
                     onHistoryRequested: historyChartDialog.openMotion(page.sensorName, "ACC/PITCH,ACC/ROLL")
@@ -542,8 +542,8 @@ Item {
                         frozen: page.isFrozen
                         panMode: page.inclPanMode
                         yAxisTitle: I18n.t("sensor.angleAxis", "Angle (°)")
-                        defaultYMin: -90
-                        defaultYMax: 90
+                        defaultYMin: -inclinoPanel.yLimit
+                        defaultYMax: inclinoPanel.yLimit
                         initialXMax: 60
                         seriesDefinitions: [
                             {

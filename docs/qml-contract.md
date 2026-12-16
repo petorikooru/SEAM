@@ -173,3 +173,14 @@ changes in its local history.
 
 Custom and auxiliary stream entries may include an optional `icon` value.
 The value names a local Lucide icon. An empty or unavailable icon uses the chart symbol.
+
+## Workstation
+
+The entry point exposes `workstation`. Its `preferences()` map contains role,
+detected addresses, listenHost, host, port, clientPort and tray preference.
+`configure(role,host,port,background)` returns a
+status message. The role is fixed for the session. `hideOnClose()` returns
+whether to ignore close, and `endSharing()` closes the listener for shutdown.
+RemoteClient sends one request at a time via `request(map)` and receives
+`response(map)` with a catalog, rows and total, a saved operation or an error.
+Python encrypts requests and replies. QML receives no access keys or database credentials.

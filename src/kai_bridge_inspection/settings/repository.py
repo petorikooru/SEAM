@@ -389,6 +389,15 @@ class SettingsRepository:
             return None
         return LocationRecord(str(row["name"]), str(row["description"]), float(row["latitude"]), float(row["longitude"]))
 
+    def create_location(self, record: LocationRecord) -> None:
+        """Remote additions must never overwrite a location."""
+        self._validate_identifier(record.name, "location name")
+        with self._connection() as connection:
+            connection.execute(
+                "INSERT INTO locations(name,description,latitude,longitude) VALUES (?,?,?,?)",
+                (record.name, record.description, record.latitude, record.longitude),
+            )
+
     def save_location(
         self, record: LocationRecord, old_name: str | None = None, *,
         transaction: sqlite3.Connection | None = None,

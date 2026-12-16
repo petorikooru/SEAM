@@ -958,9 +958,8 @@ Page {
                                             frozen: page.isFrozen
                                             panMode: page.accelPanMode
                                             yAxisTitle: I18n.t("sensor.accelAxis", "Accel (g)")
-                                            defaultYMin: -2
-                                            defaultYMax: 2
-                                            frozenYLimit: 8
+                                            defaultYMin: -accelChartPanel.yLimit
+                                            defaultYMax: accelChartPanel.yLimit
                                             initialXMax: 60
                                             seriesDefinitions: [
                                                 {
@@ -981,6 +980,7 @@ Page {
 
                                     MotionChartPanel {
                                         id: inclinoChartPanel
+                                        inclination: true
                                         visible: page.hasInclination
                                         titleText: I18n.t("sensor.inclinometer", "Inclinometer")
                                         iconText: Icons.angle
@@ -1011,8 +1011,8 @@ Page {
                                             frozen: page.isFrozen
                                             panMode: page.inclPanMode
                                             yAxisTitle: I18n.t("sensor.angleAxis", "Angle (°)")
-                                            defaultYMin: -90
-                                            defaultYMax: 90
+                                            defaultYMin: -inclinoChartPanel.yLimit
+                                            defaultYMax: inclinoChartPanel.yLimit
                                             initialXMax: 60
                                             seriesDefinitions: [
                                                 {

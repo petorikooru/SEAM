@@ -6,6 +6,7 @@ import QtQuick.Dialogs as Dialogs
 
 import "../"
 import "../common"
+import "../components/sensor"
 
 Popup {
     id: dialog
@@ -32,11 +33,31 @@ Popup {
     property bool panMode: true
     property bool chartReady: false
     property var fullView: null
-    property var plottedSeries: []
-    property var historyLines: []
+    property var allLines: []
+    readonly property var historyLines: allLines.filter(line => visibleMask & (1 << line.axisIndex))
     property var lossBands: []
-    property real yLimit: 0
+    readonly property string selectedMetrics: metricCombo.currentIndex >= 0
+        ? metricModel.get(metricCombo.currentIndex)?.metrics || "" : ""
+    readonly property var motionAxes: selectedMetrics === "ACC/X,ACC/Y,ACC/Z" || selectedMetrics === "ACC/PITCH,ACC/ROLL"
+        ? selectedMetrics.split(",") : []
+    readonly property real yLimit: motionAxes.length ? motionRange.limit : 0
+    property int visibleMask: 7
+
+    onSelectedMetricsChanged: {
+        visibleMask = 7;
+        autoScaleY = false;
+    }
+
+    function toggleAxis(index, checked) {
+        const bit = 1 << index;
+        visibleMask = checked ? visibleMask | bit : visibleMask & ~bit;
+        const lines = [lineA, lineB, lineC];
+        lines[index].visible = checked;
+        fitVisibleY();
+    }
+
     property bool autoScaleY: false
+    onYLimitChanged: if (chartReady) fitVisibleY()
     property bool statusError: false
 
     property var overviewResults: null
@@ -122,8 +143,8 @@ Popup {
         const end = axisX.max.getTime();
         let lower = Infinity;
         let upper = -Infinity;
-        for (const points of plottedSeries) {
-            for (const [time, value] of points) {
+        for (const line of historyLines) {
+            for (const [time, value] of line.points) {
                 if (time < start)
                     continue;
                 if (time > end)
@@ -200,7 +221,7 @@ Popup {
     }
 
     function appendMetrics(metrics) {
-        const existing = new Set();
+        const existing = new Set(["ACC/X", "ACC/Y", "ACC/Z", "ACC/PITCH", "ACC/ROLL"]);
         for (let i = presetMetricCount; i < metricModel.count; ++i)
             existing.add(metricModel.get(i).metrics);
         for (const metric of metrics) {
@@ -222,8 +243,8 @@ Popup {
         const hasCustomMetrics = loadSensorMetrics(name);
         const sensor = appBackend ? appBackend.getSensorData(name, false) : {};
         const metrics = sensor.profile_metrics || [];
-        const defaults = sensor.profile === "nemosense" || metrics.includes("ACC/X") ? "ACC/X,ACC/Y,ACC/Z"
-                       : metrics.includes("ACC/PITCH") ? "ACC/PITCH,ACC/ROLL" : "";
+        const defaults = sensor.profile === "nemosense" || metrics.some(m => ["ACC/X", "ACC/Y", "ACC/Z"].includes(m)) ? "ACC/X,ACC/Y,ACC/Z"
+                       : metrics.some(m => ["ACC/PITCH", "ACC/ROLL"].includes(m)) ? "ACC/PITCH,ACC/ROLL" : "";
         metricCombo.currentIndex = hasCustomMetrics ? presetMetricCount : 3;
         if (defaults)
             chooseMotionMetric(defaults);
@@ -325,7 +346,7 @@ Popup {
             line.clear();
         for (let i = 0; i < series.length; i++) {
             const visible = i < metrics.length;
-            series[i].visible = visible;
+            series[i].visible = visible && !!(visibleMask & (1 << i));
             if (visible) {
                 series[i].name = metricLabel(metrics[i]);
                 series[i].color = metricColor(metrics[i], i);
@@ -418,7 +439,7 @@ Popup {
         exportRange = null;
         overviewResults = null;
         chartReady = false;
-        historyLines = [];
+        allLines = [];
 
         if (typeof backend === "undefined" || !sensorName) {
             statusError = true;
@@ -458,7 +479,6 @@ Popup {
         let yMax = -Infinity;
         let rangeStart = null;
         let rangeEnd = null;
-        const loadedSeries = [];
         const lines = [];
         const gaps = [];
         let emptyHint = "";
@@ -478,7 +498,7 @@ Popup {
 
             const points = meta.points;
             lines.push({
-                visible: true, count: points.length, name: series[i].name, color: series[i].color,
+                axisIndex: i, visible: true, count: points.length, name: series[i].name, color: series[i].color,
                 at: index => ({x: points[index][0], y: points[index][1]}),
                 points, gaps: meta.gaps || []
             });
@@ -488,12 +508,11 @@ Popup {
             xMax = Math.max(xMax, meta.maxX);
             yMin = Math.min(yMin, meta.minY);
             yMax = Math.max(yMax, meta.maxY);
-            loadedSeries.push(meta.points);
             for (const gap of (meta.gaps || []))
                 gaps.push(gap);
         }
 
-        historyLines = lines;
+        allLines = lines;
         emptyState.visible = totalCount === 0;
         if (totalCount === 0) {
             if (rangeStart !== null && rangeEnd !== null)
@@ -520,14 +539,12 @@ Popup {
             yMax,
             metric: metrics[0]
         };
-        plottedSeries = loadedSeries;
         // Use the combined extent of all plotted metrics for the outside bands.
         if (rangeStart !== null && rangeStart < xMin)
             gaps.unshift([rangeStart, xMin, true]);
         if (rangeEnd !== null && xMax < rangeEnd)
             gaps.push([xMax, rangeEnd, true]);
         lossBands = gaps;
-        yLimit = /^ACC\/[XYZ]$/.test(metrics[0]) ? 8 : /^ACC\/(PITCH|ROLL)$/.test(metrics[0]) ? 90 : 0;
         chartReady = true;
         fitVisibleY();
         const format = "yyyy-MM-dd HH:mm:ss";
@@ -810,6 +827,32 @@ Popup {
             color: Theme.border
         }
 
+        RowLayout {
+            objectName: "motionLegend"
+            visible: dialog.motionAxes.length > 0
+            Layout.alignment: Qt.AlignHCenter
+            spacing: Theme.mediumSpacing
+            Repeater {
+                model: dialog.motionAxes
+                delegate: SeriesToggle {
+                    required property int index
+                    required property string modelData
+                    text: dialog.metricLabel(modelData).replace(" Axis", "")
+                    seriesColor: dialog.metricColor(modelData, index)
+                    checked: !!(dialog.visibleMask & (1 << index))
+                    onToggled: dialog.toggleAxis(index, checked)
+                }
+            }
+            MotionRange {
+                id: motionRange
+                inclination: dialog.motionAxes.length === 2
+                onActivated: {
+                    dialog.autoScaleY = false;
+                    dialog.fitVisibleY();
+                }
+            }
+        }
+
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -819,7 +862,7 @@ Popup {
                 anchors.fill: parent
                 backgroundColor: "transparent"
                 antialiasing: true
-                legend.visible: true
+                legend.visible: dialog.motionAxes.length === 0
                 legend.labelColor: Theme.subText
                 theme: ChartView.ChartThemeDark
                 margins.top: 0

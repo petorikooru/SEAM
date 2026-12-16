@@ -149,7 +149,7 @@ def test_desktop_collects_custom_units_and_disconnects(
         assert not controller.isEndpointConnected("custom/force")
         controller.reloadSettings()
         controller._ensure_connections()
-        assert controller.state == "STOPPED"
+        assert controller.state == "Stopped"
     finally:
         backend.stopServices()
         server.close()

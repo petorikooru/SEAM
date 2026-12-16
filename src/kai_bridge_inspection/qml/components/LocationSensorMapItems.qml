@@ -37,6 +37,15 @@ MapItemView {
             border.color: marker.selected ? Theme.accent : "white"
             border.width: marker.selected ? 3 : 2
 
+            Rectangle {
+                anchors.centerIn: parent
+                z: -1
+                width: 48
+                height: 48
+                radius: 24
+                color: Qt.rgba(pin.color.r, pin.color.g, pin.color.b, 0.22)
+            }
+
             LucideIcon {
                 anchors.centerIn: parent
                 icon: Icons.sensor

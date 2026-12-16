@@ -45,7 +45,7 @@ Item {
         const series = seriesAt(index);
         if (series) {
             series.visible = visible;
-            queueLiveFit();
+            fitYRange();
         }
     }
 
@@ -130,6 +130,7 @@ Item {
             resetView();
     }
 
+    onFrozenYLimitChanged: fitYRange()
     onAutoScaleYChanged: fitYRange()
     Component.onCompleted: {
         initializeSeries();

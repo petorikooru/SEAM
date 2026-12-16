@@ -150,3 +150,32 @@ In Add Sensor or Sensor Settings, choose an icon for a custom metric. Reopen
 the form and verify that the icon is retained. Confirm both the Sensor and
 Location cards use it. Switch between two sensors with distinct coordinates
 and confirm that the Location map highlights and centers the selected sensor.
+
+## Motion and map controls
+
+- Check both live pages with a combo sensor. Switch acceleration between ±2, ±3, ±4 and ±8 g and inclination between ±45° and ±90°. Repeat while frozen and with Autoscale Y enabled. Selecting a fixed range should preserve the time window.
+- Open Historical Telemetry. Verify that Acceleration and Inclination each appear once, with no individual axis menu entries. Hide a trace, zoom and reset. Only checked traces should affect autoscaling. Verify that export still includes hidden readings.
+- On dashboard, location and sensor maps, check a single position, overlapping markers and a curved sequence of positions. Zoom and pan to verify the shaded line follows the pins and markers remain selectable.
+
+## Workstation modes
+
+- Search two saved notifications by local day, minute and message. Cancel clear,
+  then confirm while filtered. Reopen to verify old entries stay deleted.
+- On a tray desktop close and restore the window. Stop and restart collection
+  and verify owned services stop while external services stay up. Exit from
+  the tray. Repeat on a desktop without a tray and verify close exits.
+- Follow the README with disposable data. Verify an incorrect key fails,
+  a viewer can read but cannot add, and an editor can register a location
+  and streaming sensor. Add a numeric reading for an existing metric and
+  compare the history, unit and manual source from a second client.
+
+## Direct LAN and desktop themes
+
+- Install matching builds on two machines. Bind to the server LAN address
+  and use the same IP and port on the client. Check a viewer, an editor, and
+  an invalid key. Stop and restart from the tray and refresh the catalog.
+- In light and dark themes open the workstation settings, toggle background
+  mode and check the notification delete prompt. Test Cancel and Delete all.
+- In history, check the motion controls immediately above the plot. Verify
+  one set of axis labels, functional toggles and range selection. Select
+  the power metrics and verify the regular legend remains.
