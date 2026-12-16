@@ -20,6 +20,8 @@ Page {
     property int selectedSensorIndex: -1
     property string selectedSensorName: ""
     property var selectedSensorData: ({})
+    property var selectedCoordinate: null
+    property bool pendingSensorFocus: false
     property real tempLat: 0
     property real tempLon: 0
     property string liveTemp: "-- °C"
@@ -43,7 +45,9 @@ Page {
 
     readonly property var mapGroups: [{
         name: locData.name || locationName, lat: tempLat, lon: tempLon,
-        colorIndex: locationColorIndex, sensorCoordinates: locData.sensorCoordinates || []
+        colorIndex: locationColorIndex, sensorCoordinates: (locData.sensorCoordinates || []).map(point =>
+            selectedCoordinate && point.name === selectedSensorName
+            ? {name: point.name, lat: selectedCoordinate.latitude, lon: selectedCoordinate.longitude} : point)
     }]
 
     LocationMapSensors {
@@ -85,13 +89,6 @@ Page {
             if (page.sensorList.indexOf(name) >= 0)
                 page.loadData();
         }
-        function onSensorAdded() {
-            if (!page.appBackend)
-                return;
-            const updated = page.appBackend.getLocationData(page.locationName);
-            if (updated && updated.name)
-                page.locData = updated;
-        }
     }
 
     function loadData() {
@@ -112,11 +109,29 @@ Page {
             let nextIndex = sensorList.indexOf(selectedSensorName);
             if (nextIndex < 0 || nextIndex >= sensorList.length)
                 nextIndex = 0;
-            selectSensor(nextIndex);
+            selectSensor(nextIndex, false);
         }
     }
 
-    function selectSensor(index) {
+    function focusSelectedSensor() {
+        pendingSensorFocus = !locationMap.mapReady;
+        if (!isEditing && locationMap.mapReady && selectedCoordinate)
+            locationMap.center = selectedCoordinate;
+    }
+
+    function updateSelectedCoordinate(data, reset) {
+        const lat = data.GNSS_LAT ?? (reset ? data.gnss_lat : selectedCoordinate?.latitude);
+        const lon = data.GNSS_LON ?? (reset ? data.gnss_lon : selectedCoordinate?.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+            if (reset)
+                selectedCoordinate = null;
+            return;
+        }
+        if (selectedCoordinate?.latitude !== lat || selectedCoordinate?.longitude !== lon)
+            selectedCoordinate = QtPositioning.coordinate(lat, lon);
+    }
+
+    function selectSensor(index, focus = true) {
         if (appBackend && selectedSensorName.length > 0)
             appBackend.registerLiveCharts(selectedSensorName, null, null, null, null, null);
 
@@ -128,6 +143,12 @@ Page {
         accelChart.clearSeries();
         inclinoChart.clearSeries();
         readingTimes = ({});
+        page.updateLiveMetrics(selectedSensorData, true);
+        page.updateSelectedCoordinate(selectedSensorData, true);
+        auxiliaryMetrics.liveUnits = appBackend && selectedSensorName ? appBackend.liveMetricUnits(selectedSensorName) : ({});
+        auxiliaryMetrics.updateValues(selectedSensorData, true);
+        if (focus)
+            focusSelectedSensor();
 
         if (appBackend && selectedSensorName.length > 0)
             appBackend.registerLiveCharts(selectedSensorName, accelChart.seriesAt(0), accelChart.seriesAt(1), accelChart.seriesAt(2), inclinoChart.seriesAt(0), inclinoChart.seriesAt(1));
@@ -258,6 +279,9 @@ Page {
             // Telemetry batches are partial.  Preserve the last known values for
             // metrics that are not present in this particular batch.
             page.updateLiveMetrics(data, false);
+            page.updateSelectedCoordinate(data, false);
+            auxiliaryMetrics.liveUnits = page.appBackend.liveMetricUnits(page.selectedSensorName);
+            auxiliaryMetrics.updateValues(data, false);
         }
     }
 
@@ -273,7 +297,7 @@ Page {
             searchResults.open()
     }
 
-    ScrollView {
+    FadingScrollView {
         anchors.fill: parent
         clip: true
         contentWidth: availableWidth
@@ -395,10 +419,10 @@ Page {
 
                         GridLayout {
                             Layout.fillWidth: true
-                            columns: 2
+                            columns: width >= 440 ? 2 : 1
                             columnSpacing: 10
                             rowSpacing: 10
-                            MetricBox {
+                            SensorMetricCard {
                                 labelText: I18n.t("location.sensorsCount", "Sensors")
                                 valueText: String(page.sensorList.length)
                                 iconText: Icons.sensor
@@ -552,7 +576,7 @@ Page {
                                 minimumZoomLevel: 2
                                 maximumZoomLevel: 20
 
-                                onMapReadyChanged: if (mapReady) Qt.callLater(page.fitLocationMap)
+                                onMapReadyChanged: if (mapReady) Qt.callLater(page.pendingSensorFocus ? page.focusSelectedSensor : page.fitLocationMap)
 
                                 LocationGroupAreas {
                                     model: locationRegions
@@ -561,6 +585,7 @@ Page {
                                 LocationSensorMapItems {
                                     model: locationMapSensors
                                     selectable: !page.isEditing
+                                    selectedSensorName: page.selectedSensorName
                                     onSensorSelected: function (sensorName) {
                                         const index = page.sensorList.indexOf(sensorName);
                                         if (index >= 0 && index !== page.selectedSensorIndex)
@@ -861,12 +886,30 @@ Page {
                                         isDanger: true
                                         Layout.preferredWidth: 38
                                         onClicked: {
-                                            if (page.appBackend)
-                                                page.appBackend.deleteSensor(page.selectedSensorName);
+                                            if (typeof root !== "undefined")
+                                                root.confirmDeletion("sensor", page.selectedSensorName);
                                         }
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: I18n.t("nav.deleteSensor", "Delete sensor")
+                                        ThemedToolTip {
+                                            visible: parent.hovered
+                                            text: I18n.t("nav.deleteSensor", "Delete sensor")
+                                        }
                                     }
+                                }
+
+                                SensorMetricsGrid {
+                                    visible: page.selectedSensorData.profile !== "custom"
+                                    temperature: page.liveTemp
+                                    battery: page.liveBattery
+                                    sampleRate: page.liveSampleRate
+                                    rssi: page.liveRssi
+                                    signalLabel: page.liveRssi
+                                    showDetailedDiagnostics: false
+                                }
+
+                                AuxiliaryMetricsGrid {
+                                    id: auxiliaryMetrics
+                                    streams: page.selectedSensorData.streams || []
+                                    showAllConfigured: page.selectedSensorData.profile === "custom"
                                 }
 
                                 GridLayout {

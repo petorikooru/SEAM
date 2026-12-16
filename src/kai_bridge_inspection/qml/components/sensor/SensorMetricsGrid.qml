@@ -5,6 +5,7 @@ import "../../"
 GridLayout {
     id: grid
 
+    property bool showDetailedDiagnostics: true
     property string temperature: "-- °C"
     property string battery: "-- %"
     property string sampleRate: "-- Hz"
@@ -43,24 +44,27 @@ GridLayout {
     SensorMetricCard {
         labelText: I18n.t("sensor.signal", "Signal")
         valueText: grid.signalLabel
-        captionText: grid.rssi
+        captionText: grid.showDetailedDiagnostics ? grid.rssi : ""
         iconText: Icons.signal
         iconColor: grid.signalColor
         valueColor: grid.signalColor
     }
     SensorMetricCard {
+        visible: grid.showDetailedDiagnostics
         labelText: I18n.t("sensor.charger", "Charger")
         valueText: grid.chargerStatus
         captionText: grid.powerSource
         iconText: Icons.plug
     }
     SensorMetricCard {
+        visible: grid.showDetailedDiagnostics
         labelText: I18n.t("sensor.deviceLink", "Device Link")
         valueText: grid.mqttStatus
         captionText: "NTP " + grid.ntpStatus
         iconText: Icons.connection
     }
     SensorMetricCard {
+        visible: grid.showDetailedDiagnostics
         labelText: I18n.t("sensor.dataLoss", "Data Loss")
         valueText: grid.lostSamples
         captionText: I18n.format("sensor.latency", {

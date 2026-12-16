@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import "./common"
+
 Rectangle {
     id: sidebarRoot
 
@@ -14,6 +16,7 @@ Rectangle {
     property string contextLocationKey: ""
     property string contextSensorName: ""
 
+    signal deletionRequested(string kind, string name)
     signal navigateRequested(string pageId, string qmlFile, var properties)
     signal addLocationRequested
     signal addSensorRequested(string locationKey)
@@ -56,13 +59,13 @@ Rectangle {
             LucideIcon {
                 icon: menuItem.iconText
                 size: Theme.iconSizeSmall
-                color: menuItem.danger ? Theme.danger : (menuItem.highlighted ? Theme.accent : Theme.text)
+                color: menuItem.danger ? "white" : (menuItem.highlighted ? Theme.accent : Theme.text)
             }
             Text {
                 text: menuItem.text
                 font.family: Theme.fontFamily
                 font.pixelSize: 13
-                color: menuItem.danger ? Theme.danger : Theme.text
+                color: menuItem.danger ? "white" : Theme.text
                 Layout.fillWidth: true
             }
         }
@@ -71,7 +74,8 @@ Rectangle {
             x: 6
             width: parent.width - 12
             radius: 7
-            color: menuItem.highlighted ? Theme.controlHover : "transparent"
+            color: menuItem.danger ? (menuItem.highlighted ? Theme.destructiveHover : Theme.destructiveFill)
+                                     : menuItem.highlighted ? Theme.controlHover : "transparent"
         }
     }
 
@@ -100,11 +104,7 @@ Rectangle {
             iconText: Icons.trash
             text: I18n.t("nav.deleteLocation", "Delete location")
             danger: true
-            onTriggered: {
-                if (sidebarRoot.appBackend)
-                    sidebarRoot.appBackend.deleteLocation(sidebarRoot.contextLocationKey);
-                sidebarRoot.navigateRequested("dashboard", "pages/Dashboard.qml", {});
-            }
+            onTriggered: sidebarRoot.deletionRequested("location", sidebarRoot.contextLocationKey)
         }
     }
 
@@ -128,10 +128,7 @@ Rectangle {
             iconText: Icons.trash
             text: I18n.t("nav.deleteSensor", "Delete sensor")
             danger: true
-            onTriggered: {
-                if (sidebarRoot.appBackend)
-                    sidebarRoot.appBackend.deleteSensor(sidebarRoot.contextSensorName);
-            }
+            onTriggered: sidebarRoot.deletionRequested("sensor", sidebarRoot.contextSensorName)
         }
     }
 
@@ -250,12 +247,14 @@ Rectangle {
         }
 
         Accessible.name: control.tooltipText
-        ToolTip.visible: (sidebarRoot.collapsed || control.treeChild) && control.hovered
-        ToolTip.text: control.tooltipText
-        ToolTip.delay: 450
+        ThemedToolTip {
+            visible: (sidebarRoot.collapsed || control.treeChild) && control.hovered
+            text: control.tooltipText
+            delay: 450
+        }
     }
 
-    component SearchField: TextField {
+    component SearchField: WinTextField {
         id: field
         visible: !sidebarRoot.collapsed
         Layout.fillWidth: true
@@ -352,9 +351,11 @@ Rectangle {
                 onClicked: sidebarRoot.toggleCollapsedRequested()
             }
 
-            ToolTip.visible: sidebarRoot.collapsed && brandArea.containsMouse
-            ToolTip.text: I18n.t("nav.expand", "Expand navigation")
-            ToolTip.delay: 450
+            ThemedToolTip {
+                visible: sidebarRoot.collapsed && brandArea.containsMouse
+                text: I18n.t("nav.expand", "Expand navigation")
+                delay: 450
+            }
         }
 
         NavButton {
@@ -612,14 +613,16 @@ Rectangle {
                 color: addLocationButton.down ? Theme.accentPressed : addLocationButton.hovered ? Theme.accentHover : Theme.accent
             }
 
-            ToolTip.visible: sidebarRoot.collapsed && addLocationButton.hovered
-            ToolTip.text: I18n.t("nav.addLocation", "Add location")
-            ToolTip.delay: 450
+            ThemedToolTip {
+                visible: sidebarRoot.collapsed && addLocationButton.hovered
+                text: I18n.t("nav.addLocation", "Add location")
+                delay: 450
+            }
         }
 
         Text {
             Layout.fillWidth: true
-            text: sidebarRoot.collapsed ? Theme.version : "KAI Bridge Inspection  " + Theme.version
+            text: sidebarRoot.collapsed ? Theme.version : "SEAM  " + Theme.version
             color: Theme.mutedText
             font.family: Theme.fontFamily
             font.pixelSize: sidebarRoot.collapsed ? 9 : 10

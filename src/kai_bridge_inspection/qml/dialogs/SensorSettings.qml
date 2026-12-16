@@ -502,6 +502,7 @@ Popup {
                                     placeholderText: "NEMOSENSE-01"
                                 }
                                 SensorStreams {
+                                    separateMetrics: true
                                     id: streamForm
                                     Layout.fillWidth: true
                                     profiles: typeof backend !== "undefined" && backend ? backend.sensorProfiles() : ({})

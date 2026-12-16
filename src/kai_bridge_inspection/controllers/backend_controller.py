@@ -22,7 +22,7 @@ from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
-from threading import Event
+from threading import Event, Thread
 from typing import Final
 from uuid import uuid4
 
@@ -117,6 +117,8 @@ def _live_plot_points(points: list[tuple[float, float]]) -> list[tuple[float, fl
 class BackendController(QObject):
     """Stable bridge for the supplied QML while core services remain replaceable."""
 
+    shutdownFinished = Signal()
+    _shutdownInfluxFinished = Signal()
     configurationImported = Signal()
     setupNodeRedTestFinished = Signal(bool, str)
     legacyImportChanged = Signal()
@@ -145,6 +147,8 @@ class BackendController(QObject):
     beanScanPasswordSaved = Signal(bool)
     beanAirRouteReady = Signal(int, str, str, str, "QVariantList")
     sensorDeleted = Signal(str)
+    locationDeleted = Signal(str)
+    deletionFinished = Signal(str, str, str)
     nodeRedConfigChanged = Signal()
     serviceLaunchChanged = Signal()
     nodeRedBindingsChanged = Signal()
@@ -180,10 +184,14 @@ class BackendController(QObject):
         self._influx_start_target: QUrl | None = None
         self._influx_stop_deadline: float | None = None
         self._services_stopping = False
+        self._shutdown_thread: Thread | None = None
+        self._shutdown_complete = False
+        self._shutdownInfluxFinished.connect(self._check_shutdown_complete)
         self._influx_monitor = QTimer(self, interval=350)
         self._influx_monitor.timeout.connect(self._check_influx_process)
         self._beanair_route_request = 0
         self._sensor_deletions: set[str] = set()
+        self._location_deletions: set[str] = set()
         self._credential_store_closed = False
         self._credential_store = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-keyring")
         self._bean_scan_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-bean-scan")
@@ -215,6 +223,7 @@ class BackendController(QObject):
         self._history_visible = False
         self._history_metrics_request = 0
         self._history_metrics_job: Future[list[str]] | None = None
+        self._history_metrics_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-history-metrics")
         self._history_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-history")
         self._archive_history_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="seam-archive-history")
         self._history_archive_path = self.settings.get_setting("history_archive_path")
@@ -916,10 +925,16 @@ class BackendController(QObject):
         if self.influxLaunchLocally and self._local_influx_port(target):
             self._ensure_local_influx(target)
 
-    @Slot()
-    def stopServices(self) -> None:
-        if self._services_stopping:
-            return
+    @Slot(result="QStringList")
+    def managedServicesForShutdown(self) -> list[str]:
+        services = []
+        if self.daemon_controller.owns_node_red_process:
+            services.append("Node-RED")
+        if self.influxProcessRunning:
+            services.append("InfluxDB")
+        return services
+
+    def _prepare_shutdown(self) -> None:
         self._services_stopping = True
         self._influx_start_target = None
         self._influx_monitor.stop()
@@ -931,26 +946,77 @@ class BackendController(QObject):
         self._history_cancel.set()
         self._stop_export.set()
         self._legacy_import_cancel.set()
+
+    def _drain_shutdown_workers(self) -> None:
         self._legacy_import_executor.shutdown(wait=True, cancel_futures=True)
         self._influx_test_executor.shutdown(wait=True, cancel_futures=True)
         self._history_executor.shutdown(wait=True, cancel_futures=True)
         self._archive_history_executor.shutdown(wait=True, cancel_futures=True)
+        self._history_metrics_executor.shutdown(wait=True, cancel_futures=True)
         self._export_executor.shutdown(wait=True, cancel_futures=True)
+        self.daemon_controller.close_telemetry()
+
+    def _stop_owned_influx(self) -> None:
+        process = self._influx_process
+        if process is None or process.poll() is not None:
+            return
         try:
-            self.daemon_controller.close()
+            if self._influx_stop_deadline is None:
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+            self.influxLaunchFinished.emit("stopped", "")
+        except (OSError, subprocess.TimeoutExpired):
+            LOGGER.exception("Could not stop the InfluxDB process started by SEAM")
+
+    def _finish_shutdown_in_background(self) -> None:
+        try:
+            self._drain_shutdown_workers()
+        except Exception:
+            LOGGER.exception("Could not drain all SEAM workers during shutdown")
         finally:
-            process = self._influx_process
-            if process is not None and process.poll() is None:
-                try:
-                    if self._influx_stop_deadline is None:
-                        process.terminate()
-                    try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=2)
-                except (OSError, subprocess.TimeoutExpired):
-                    LOGGER.exception("Could not stop the InfluxDB process started by SEAM")
+            try:
+                self._stop_owned_influx()
+            finally:
+                self._shutdownInfluxFinished.emit()
+
+    @Slot()
+    def beginShutdown(self) -> None:
+        if self._services_stopping:
+            return
+        self._prepare_shutdown()
+        self._shutdown_thread = Thread(target=self._finish_shutdown_in_background, name="seam-shutdown")
+        self._shutdown_thread.start()
+
+    @Slot()
+    def _check_shutdown_complete(self) -> None:
+        if self.daemon_controller.owns_node_red_process:
+            QTimer.singleShot(100, self, self._check_shutdown_complete)
+            return
+        self._shutdown_complete = True
+        self.shutdownFinished.emit()
+
+    @Slot()
+    def stopServices(self) -> None:
+        if self._shutdown_complete:
+            return
+        if self._services_stopping:
+            if self._shutdown_thread is not None:
+                self._shutdown_thread.join()
+            self.daemon_controller.wait_for_node_red_exit()
+            self._stop_owned_influx()
+            self._shutdown_complete = True
+            return
+        self._prepare_shutdown()
+        try:
+            self.daemon_controller.wait_for_node_red_exit()
+            self._drain_shutdown_workers()
+        finally:
+            self._stop_owned_influx()
+            self._shutdown_complete = True
 
     @Slot(str, str, result=str)
     def getSetting(self, key: str, default_val: str = "") -> str:
@@ -979,6 +1045,7 @@ class BackendController(QObject):
             "daemon_autostart",
             "daemon_stop_with_app",
             "ui_refresh_ms",
+            "notification_history",
         }
         if key not in allowed:
             return
@@ -1430,11 +1497,67 @@ class BackendController(QObject):
 
     @Slot(str)
     def deleteLocation(self, name: str) -> None:
-        self.settings.delete_location(name)
-        self._refresh_sensor_mapping()
-        self.locationAdded.emit()
-        self.sensorAdded.emit()
-        self.daemon_controller.reloadSettings()
+        location = self.settings.get_location(name)
+        if location is None or name in self._location_deletions:
+            return
+        sensors = self.settings.list_sensors(name)
+        sensor_names = {sensor.name for sensor in sensors}
+        if self._sensor_deletions.intersection(sensor_names):
+            self.deletionFinished.emit("location", name, "Wait for the current sensor deletion to finish.")
+            return
+        devices = [sensor.device_id for sensor in sensors if self._has_managed_route(sensor)]
+        self._location_deletions.add(name)
+        self._sensor_deletions.update(sensor_names)
+
+        def finish(error: str = "") -> None:
+            self._location_deletions.discard(name)
+            self._sensor_deletions.difference_update(sensor_names)
+            if not error:
+                try:
+                    if self.settings.get_location(name) != location or self.settings.list_sensors(name) != sensors:
+                        raise ConfigurationError("The location or its sensors changed during deletion.")
+                    self.settings.delete_location(name)
+                except (ConfigurationError, sqlite3.Error) as exc:
+                    error = str(exc)
+            if not error:
+                for sensor_name in sensor_names:
+                    self._live_metric_units.pop(sensor_name, None)
+                self._refresh_sensor_mapping()
+                self.locationAdded.emit()
+                self.sensorAdded.emit()
+                self.locationDeleted.emit(name)
+                for sensor_name in sensor_names:
+                    self.sensorDeleted.emit(sensor_name)
+                self.daemon_controller.reloadSettings()
+            self.deletionFinished.emit("location", name, error)
+
+        if not devices:
+            finish()
+            return
+        try:
+            url, token = self._node_red_admin_endpoint("/flows")
+        except ConfigurationError as exc:
+            finish(str(exc))
+            return
+
+        def remove_routes(flows: list[dict[str, object]]) -> list[dict[str, object]] | None:
+            remaining = flows
+            for device in devices:
+                removed = remove_beanair_flow(remaining, device)
+                if removed is not None:
+                    remaining = removed
+            return remaining if remaining is not flows else None
+
+        self._update_node_red_flows(url, token, remove_routes, finish)
+
+    @staticmethod
+    def _has_managed_route(sensor: SensorRecord) -> bool:
+        if sensor_acquisition_mode(sensor.profile, sensor.trigger_mode) != "streaming":
+            return False
+        try:
+            return sensor.websocket_endpoint.strip("/") == beanair_route_path(sensor.device_id)
+        except ConfigurationError:
+            return False
 
     @Slot(str, str, str, str, str, result=bool)
     def saveNewNodeRedSensor(
@@ -1779,6 +1902,11 @@ class BackendController(QObject):
         units = {stream["metric"].strip(): stream["unit"].strip() for stream in streams if "unit" in stream}
         return units or None
 
+    @staticmethod
+    def _sensor_icons(streams: list[dict[str, str]]) -> dict[str, str] | None:
+        icons = {stream["metric"].strip(): stream["icon"].strip() for stream in streams if "icon" in stream}
+        return icons or None
+
     @Slot(str, str, str, str, str, "QVariantList", result=bool)
     @Slot(str, str, str, str, str, "QVariantList", str, result=bool)
     def saveProfileSensor(
@@ -1808,7 +1936,7 @@ class BackendController(QObject):
             )
             success = self.settings.save_sensor(
                 record, profile=profile, routes=routes,
-                units=self._sensor_units(streams),
+                units=self._sensor_units(streams), icons=self._sensor_icons(streams),
                 create_only=True,
             )
             self._refresh_sensor_mapping()
@@ -1969,7 +2097,7 @@ class BackendController(QObject):
                         sample_rate=sensor.sample_rate if profile == sensor.profile else (250 if profile == "nemosense" else 0),
                         trigger_mode=trigger_mode),
                 old_name=name, profile=profile, routes=self._sensor_routes(streams),
-                units=self._sensor_units(streams),
+                units=self._sensor_units(streams), icons=self._sensor_icons(streams),
             )
             if not success:
                 return False
@@ -2033,11 +2161,13 @@ class BackendController(QObject):
         data["active_metrics"] = list(self.telemetry_repository.list_metrics(sensor.device_id)) if include_history else []
         routes = self.settings.get_sensor_streams(sensor)
         units = self.settings.get_sensor_metric_units(sensor.name)
+        icons = self.settings.get_sensor_metric_icons(sensor.name)
         streams = [
             {
                 "metric": metric,
                 "path": path,
                 "unit": units.get(metric, ""),
+                "icon": icons.get(metric, ""),
                 "connected": self.daemon_controller.isEndpointConnected(path),
                 "value": values.get(metric),
             }
@@ -2074,34 +2204,27 @@ class BackendController(QObject):
         def finish(error: str = "") -> None:
             self._sensor_deletions.discard(name)
             if error:
-                self.notificationRaised.emit("Sensor deletion failed", error)
+                self.deletionFinished.emit("sensor", name, error)
                 return
             current = self.settings.get_sensor(name)
             if current is None:
                 return
             if current.device_id != sensor.device_id or current.websocket_endpoint != sensor.websocket_endpoint:
-                self.notificationRaised.emit("Sensor deletion failed", "The sensor changed during deletion.")
+                self.deletionFinished.emit("sensor", name, "The sensor changed during deletion.")
                 return
             try:
                 self.settings.delete_sensor(name)
             except sqlite3.Error as exc:
-                self.notificationRaised.emit("Sensor deletion failed", str(exc))
+                self.deletionFinished.emit("sensor", name, str(exc))
                 return
             self._live_metric_units.pop(name, None)
             self._refresh_sensor_mapping()
             self.sensorAdded.emit()
             self.sensorDeleted.emit(name)
             self.daemon_controller.reloadSettings()
+            self.deletionFinished.emit("sensor", name, "")
 
-        if sensor_acquisition_mode(sensor.profile, sensor.trigger_mode) != "streaming":
-            finish()
-            return
-        try:
-            expected = beanair_route_path(sensor.device_id)
-        except ConfigurationError:
-            finish()
-            return
-        if sensor.websocket_endpoint.strip("/") != expected:
+        if not self._has_managed_route(sensor):
             finish()
             return
         try:
@@ -2210,6 +2333,8 @@ class BackendController(QObject):
         self._history_visible = visible
         if not visible:
             self._history_cancel.set()
+            if self._history_metrics_job is not None:
+                self._history_metrics_job.cancel()
             self._render_charts()
 
     @Property(str, notify=historyArchiveChanged)
@@ -2240,18 +2365,23 @@ class BackendController(QObject):
 
     @Slot(str, result=int)
     def requestHistoryMetrics(self, sensor_name: str) -> int:
+        if self._services_stopping:
+            return 0
         repository = self._history_source()
-        if isinstance(repository, InfluxTelemetryRepository) and not repository.configured:
+        if isinstance(repository, InfluxTelemetryRepository) and (
+            not repository.configured or os.getenv("SEAM_INFLUX_HISTORY_SKIP_DISCOVERY") == "1"
+        ):
             return 0
         self._history_metrics_request += 1
         request = self._history_metrics_request
         if self._history_metrics_job is not None:
             self._history_metrics_job.cancel()
         device_id = self._sensor_to_device.get(sensor_name, sensor_name)
-        executor = (
-            self._archive_history_executor if isinstance(repository, SQLiteTelemetryRepository) else self._history_executor
+        # Discovery may scan the full recording while the user changes the range.
+        # Keep that work off both chart executors.
+        self._history_metrics_job = self._history_metrics_executor.submit(
+            lambda: list(repository.list_metrics(device_id))
         )
-        self._history_metrics_job = executor.submit(lambda: list(repository.list_metrics(device_id)))
 
         def finished(job: Future[list[str]]) -> None:
             if job.cancelled():
@@ -2421,6 +2551,9 @@ class BackendController(QObject):
             for metric in selected for alias in self._history_aliases(metric)
         }
 
+        load_overview = (repository.sample_history_overview
+                         if isinstance(repository, InfluxTelemetryRepository) else repository.sample_history_group)
+
         def fetch(offset: int) -> dict[str, HistoryPreview]:
             shift = offset * 1_000_000
             query = HistoricalQuery(
@@ -2428,7 +2561,7 @@ class BackendController(QObject):
                 end_timestamp_ns=max(1, end_ns - shift) if end_ns else 0,
                 device_id=device_id, max_points=_HISTORY_POINT_LIMIT,
             )
-            return repository.sample_history_group(
+            return load_overview(
                 query, tuple(thresholds), thresholds, cancel, progress,
             )
 

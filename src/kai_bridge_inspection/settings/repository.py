@@ -21,7 +21,7 @@ from kai_bridge_inspection.domain.models import (
     SensorRecord,
 )
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9 ._():-]{1,128}$")
 _TELEMETRY_ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,192}$")
 _WEBSOCKET_ENDPOINT_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,255}$")
@@ -140,7 +140,7 @@ class SettingsRepository:
                     """
                 )
                 defaults = {
-                    "theme": "dark",
+                    "theme": "system",
                     "debug_print": "false",
                     "data_gathering": "true",
                     "retention_days": "365",
@@ -209,6 +209,14 @@ class SettingsRepository:
                     "ALTER TABLE sensor_metric_endpoints ADD COLUMN unit TEXT NOT NULL DEFAULT ''"
                 )
                 connection.execute("PRAGMA user_version = 5")
+                connection.commit()
+
+            if version < 6:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "ALTER TABLE sensor_metric_endpoints ADD COLUMN icon TEXT NOT NULL DEFAULT ''"
+                )
+                connection.execute("PRAGMA user_version = 6")
 
     def get_setting(self, key: str, default: str = "") -> str:
         with self._connection() as connection:
@@ -422,7 +430,8 @@ class SettingsRepository:
     def save_sensor(
         self, record: SensorRecord, old_name: str | None = None, *,
         profile: str | None = None, routes: dict[str, str] | None = None,
-        units: dict[str, str] | None = None, create_only: bool = False,
+        units: dict[str, str] | None = None, icons: dict[str, str] | None = None,
+        create_only: bool = False,
         transaction: sqlite3.Connection | None = None,
     ) -> bool:
         self._validate_identifier(record.name, "sensor name")
@@ -466,6 +475,10 @@ class SettingsRepository:
                 units = self._read_metric_units(connection, old_name or record.name)
             if any(len(unit) > 64 or any(ord(char) < 32 for char in unit) for unit in units.values()):
                 raise ConfigurationError("Use at most 64 characters and no control characters for a metric unit.")
+            if icons is None:
+                icons = self._read_metric_icons(connection, old_name or record.name)
+            if any(icon and not re.fullmatch(r"[a-z0-9-]{1,64}", icon) for icon in icons.values()):
+                raise ConfigurationError("Use a valid local icon name for each metric.")
             endpoint = normalized.get("", "")
             if old_name and old_name != record.name:
                 clash = connection.execute("SELECT 1 FROM sensors WHERE name = ?", (record.name,)).fetchone()
@@ -502,14 +515,15 @@ class SettingsRepository:
                 )
             connection.execute("DELETE FROM sensor_metric_endpoints WHERE sensor_name = ?", (record.name,))
             connection.executemany(
-                "INSERT INTO sensor_metric_endpoints(sensor_name, metric_name, endpoint, unit) VALUES (?, ?, ?, ?)",
-                [(record.name, metric, path, units.get(metric, "")) for metric, path in normalized.items() if metric],
+                "INSERT INTO sensor_metric_endpoints(sensor_name, metric_name, endpoint, unit, icon) VALUES (?, ?, ?, ?, ?)",
+                [(record.name, metric, path, units.get(metric, ""), icons.get(metric, ""))
+                 for metric, path in normalized.items() if metric],
             )
             return True
 
     def import_configuration(
         self, preferences: dict[str, str], locations: list[LocationRecord],
-        sensors: list[tuple[SensorRecord, dict[str, str], dict[str, str]]],
+        sensors: list[tuple[SensorRecord, dict[str, str], dict[str, str], dict[str, str] | None]],
     ) -> None:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -521,7 +535,7 @@ class SettingsRepository:
                     location.description, location.latitude, location.longitude,
                 ):
                     raise ConfigurationError(f"Location already exists with different details: {location.name!r}")
-            for sensor, routes, units in sensors:
+            for sensor, routes, units, icons in sensors:
                 existing = connection.execute("SELECT * FROM sensors WHERE name = ?", (sensor.name,)).fetchone()
                 if existing is not None:
                     stored = self._sensor_from_row(existing)
@@ -531,11 +545,12 @@ class SettingsRepository:
                     if (
                         all(getattr(stored, key) == getattr(sensor, key) for key in _PORTABLE_SENSOR_FIELDS)
                         and stored_routes == routes and self._read_metric_units(connection, sensor.name) == units
+                        and (icons is None or self._read_metric_icons(connection, sensor.name) == icons)
                     ):
                         continue
                     raise ConfigurationError(f"Sensor already exists with different details: {sensor.name!r}")
                 self.save_sensor(
-                    sensor, profile=sensor.profile, routes=routes, units=units,
+                    sensor, profile=sensor.profile, routes=routes, units=units, icons=icons,
                     create_only=True, transaction=connection,
                 )
             connection.executemany(
@@ -616,6 +631,18 @@ class SettingsRepository:
     def get_sensor_metric_units(self, name: str) -> dict[str, str]:
         with self._connection() as connection:
             return self._read_metric_units(connection, name)
+
+    @staticmethod
+    def _read_metric_icons(connection: sqlite3.Connection, name: str) -> dict[str, str]:
+        rows = connection.execute(
+            "SELECT metric_name, icon FROM sensor_metric_endpoints WHERE sensor_name = ? AND icon <> ''",
+            (name,),
+        )
+        return {row["metric_name"]: row["icon"] for row in rows}
+
+    def get_sensor_metric_icons(self, name: str) -> dict[str, str]:
+        with self._connection() as connection:
+            return self._read_metric_icons(connection, name)
 
     def list_node_red_metric_units(self) -> dict[str, str]:
         with self._connection() as connection:

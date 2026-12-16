@@ -5,18 +5,32 @@ import QtLocation
 import QtPositioning
 import "../../"
 import "../../common"
+import ".."
 
 Rectangle {
     id: card
 
     property real latitude: -6.917464
     property real longitude: 107.619123
+    property string sensorName: ""
+    property var groups: []
+    property var markerGroups: groups
     readonly property alias map: sensorMap
 
     function recenter() {
         sensorMap.center = QtPositioning.coordinate(latitude, longitude);
         sensorMap.zoomLevel = 15;
     }
+
+    function fitGroup() {
+        if (!sensorMap.mapReady || !groups.length)
+            return;
+        sensorMap.fitViewportToVisibleMapItems();
+        sensorMap.zoomLevel = Math.max(sensorMap.minimumZoomLevel, sensorMap.zoomLevel - 1);
+        sensorMap.center = QtPositioning.coordinate(latitude, longitude);
+    }
+
+    onGroupsChanged: Qt.callLater(fitGroup)
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -37,17 +51,16 @@ Rectangle {
         plugin: osmPlugin
         center: QtPositioning.coordinate(card.latitude, card.longitude)
         zoomLevel: 15
+        onMapReadyChanged: if (mapReady) Qt.callLater(card.fitGroup)
 
-        MapQuickItem {
-            coordinate: QtPositioning.coordinate(card.latitude, card.longitude)
-            anchorPoint.x: pin.width / 2
-            anchorPoint.y: pin.height
-            sourceItem: LucideIcon {
-                id: pin
-                icon: Icons.mapPin
-                color: Theme.danger
-                size: 26
-            }
+        LocationGroupAreas {
+            model: LocationGroupRegions { groups: card.groups }
+        }
+
+        LocationSensorMapItems {
+            model: LocationMapSensors { groups: card.markerGroups }
+            selectable: false
+            selectedSensorName: card.sensorName
         }
     }
 

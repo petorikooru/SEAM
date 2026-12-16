@@ -46,7 +46,8 @@ history signals. Each series reports whether chart sampling was needed.
 for the sensor in that visible interval. Formats are `csv`, `xlsx`, and `zip`
 (numbered Excel workbooks). Both slots receive inclusive UTC epoch
 milliseconds. Export includes every stored nanosecond in the final millisecond.
-History results carry `clockOffsetMs`, which the dialog passes back to keep
+After a successful drag selection, export uses the same inclusive range even if
+the chart is subsequently zoomed. History results carry `clockOffsetMs`, which the dialog passes back to keep
 selection and export aligned with the displayed interval.
 
 Export notifications listen for `exportScope(sensor, format, filename)`,
@@ -156,3 +157,19 @@ Node-RED nodes on standard BeanDevice Streaming paths and emits
 `getLocationData(name)` includes `sensorCoordinates` for map markers, as well
 as the existing sensor name list. The maps link each sensor's stored position to
 its location group and use the group color on both markers and lines.
+
+## Closing SEAM
+
+`managedServicesForShutdown()` returns the names of live processes owned by
+this SEAM session. When the list has entries, the window close handler opens
+a modal progress dialog and calls `beginShutdown()` once. The dialog remains
+open until `shutdownFinished()`. Background work drains before SEAM stops its
+InfluxDB process. Independently started and remote services are outside this
+shutdown path.
+
+`nodeRedServiceChanged(running)` reports starts and stops of the local process
+owned by SEAM. The sidebar records those events and managed InfluxDB lifecycle
+changes in its local history.
+
+Custom and auxiliary stream entries may include an optional `icon` value.
+The value names a local Lucide icon. An empty or unavailable icon uses the chart symbol.

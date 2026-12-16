@@ -67,7 +67,7 @@ Item {
             color: Theme.text
         }
 
-        ScrollView {
+        FadingScrollView {
             id: settingsScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -499,9 +499,20 @@ Item {
                             GridLayout {
                                 Layout.topMargin: 4
                                 Layout.fillWidth: true
-                                columns: width >= 380 ? 2 : 1
-                                rowSpacing: 12
-                                columnSpacing: 12
+                                columns: width >= Theme.gridUnit * 24 ? 3 : 1
+                                rowSpacing: Theme.smallSpacing
+                                columnSpacing: Theme.smallSpacing
+
+                                WinButton {
+                                    text: I18n.t("settings.systemTheme", "Follow system")
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 45
+                                    isAccent: Theme.followsSystem
+                                    onClicked: {
+                                        Theme.applyTheme("system");
+                                        backend.saveSetting("theme", "system");
+                                    }
+                                }
 
                                 WinButton {
                                     text: I18n.t("settings.dark", "Dark Mode")
@@ -609,7 +620,7 @@ Item {
                             spacing: 12
 
                             Text {
-                                text: I18n.t("settings.about", "About KAI Bridge Inspection")
+                                text: I18n.t("settings.about", "About SEAM")
                                 font.pixelSize: 18
                                 font.bold: true
                                 color: Theme.text

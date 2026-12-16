@@ -304,8 +304,10 @@ Popup {
                                 color: Theme.subText
                                 font.pixelSize: 11
                                 elide: Text.ElideMiddle
-                                ToolTip.text: text
-                                ToolTip.visible: pathHover.hovered && truncated
+                                ThemedToolTip {
+                                    text: executablePath.text
+                                    visible: pathHover.hovered && executablePath.truncated
+                                }
                                 HoverHandler { id: pathHover }
                             }
                         }

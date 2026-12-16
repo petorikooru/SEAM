@@ -58,6 +58,14 @@ def test_legacy_import_history_and_exports(tmp_path: Path) -> None:
     query = HistoricalQuery(device_id=device)
     assert repo.export_metric_counts(query) == {"ACC/X": 3, "state": 1}
     assert repo.list_metrics(device) == ["ACC/X"]
+    other_device = uuid4().hex
+    old = timestamp - 45 * 86_400_000_000_000
+    repo.write_batch([
+        replace(point, device_id=other_device, metric_name="outside-device"),
+        replace(point, device_id=other_device, timestamp_ns=old, received_timestamp_ns=old, metric_name="older-than-30-days"),
+    ])
+    assert repo.list_metrics(other_device) == ["older-than-30-days", "outside-device"]
+    assert repo.list_metrics(device) == ["ACC/X"]
     assert device in repo.list_devices()
     exact = replace(
         query, metric_name="ACC/X", start_timestamp_ns=timestamp, end_timestamp_ns=timestamp,
@@ -340,6 +348,8 @@ def test_history_groups_axes_without_a_clock_probe(tmp_path: Path, monkeypatch: 
         rows = received[0][1]
         assert [row["metric"] for row in rows] == list(metrics)
         assert all(row["count"] == 4 and len(row["gaps"]) == 1 for row in rows)
+        for row in rows:
+            assert row["gaps"][0] == pytest.approx([stamps[1] / 1_000_000, stamps[2] / 1_000_000], abs=0.001, rel=0)
         assert chart_queries == [metrics]
         received.clear()
         request = backend.requestHistoryHours("Nemo", "missing", 1)
@@ -430,3 +440,44 @@ def test_drag_selection_samples_dense_axes_and_preserves_sparse_duplicates(
             assert axis["points"][0][1] == 0 and axis["points"][-1][1] == 2_099
     finally:
         backend.stopServices()
+
+
+def test_compact_preview_preserves_duplicate_order_and_raw_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = InfluxTelemetryRepository()
+    device = uuid4().hex
+    start = time.time_ns() - 60_000_000_000
+    end = start + 40_000_000_000
+    point = TelemetryPoint(
+        start, start + 1, device, "ACC/X", 10, "g", "good", {}, "test/topic", 0, False, "node_red",
+    )
+    later = replace(point, timestamp_ns=end, received_timestamp_ns=end + 1, value=30)
+    repo.write_batch([point, later, replace(point, metric_name="state", value="ready")], batch_id="a")
+    repo.write_batch([replace(point, value=20), replace(later, value=40)], batch_id="b")
+    query = HistoricalQuery(start_timestamp_ns=start, end_timestamp_ns=end, device_id=device, max_points=4)
+    metrics, thresholds = ("ACC/X",), {"ACC/X": 15.0}
+    expected = repo.sample_history_group(query, metrics, thresholds)
+    assert expected["ACC/X"].points == [(start, 10), (end, 30)]
+    assert expected["ACC/X"].gaps == [(start, end)]
+    manifest = tmp_path / "preview.json"
+    assert repo.backfill_history_preview(query, manifest) == 4
+    monkeypatch.setenv("SEAM_INFLUX_PREVIEW_MANIFEST", str(manifest))
+
+    raw_queries = []
+    raw_overview = repo.sample_history_group
+
+    def track_raw(query, *args):
+        raw_queries.append(query)
+        return raw_overview(query, *args)
+
+    monkeypatch.setattr(repo, "sample_history_group", track_raw)
+    assert repo.sample_history_overview(query, metrics, thresholds) == expected
+    assert raw_queries == []
+    wider = replace(query, end_timestamp_ns=end + 1)
+    assert repo.sample_history_overview(wider, metrics, thresholds) == expected
+    assert raw_queries == [wider]
+    assert repo.read_history_selection(replace(query, metric_name="ACC/X", max_points=10)) == [
+        (start, 10), (start, 20), (end, 30), (end, 40),
+    ]
+    assert TelemetryQueryService(repo).export_csv(tmp_path / "raw.csv", query) == 5

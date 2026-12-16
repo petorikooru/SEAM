@@ -3,7 +3,7 @@ requires = ["setuptools>=75", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kai-bridge-inspection"
+name = "seam"
 version = "5.2.0"
 description = "PySide6/QML bridge inspection dashboard driven by normalized Node-RED WebSocket telemetry"
 readme = "README.md"
@@ -12,7 +12,7 @@ license = {text = "Proprietary - supplied project assets retain their original o
 authors = [{name = "Project Team"}]
 dependencies = [
     "paho-mqtt>=2.1,<3",
-    "PySide6>=6.8,<7",
+    "PySide6>=6.9,<7",
     "XlsxWriter>=3.2,<4",
 ]
 
@@ -28,6 +28,7 @@ dev = [
 ]
 
 [project.scripts]
+seam = "kai_bridge_inspection.application.main:main"
 kai-bridge-inspection = "kai_bridge_inspection.application.main:main"
 
 [tool.setuptools]
@@ -44,7 +45,7 @@ kai_bridge_inspection = [
     "qml/**/*.qml",
     "qml/qmldir",
     "qml/assets/*.svg", "qml/assets/icons/lucide/*.svg", "qml/assets/icons/lucide/LICENSE",
-    "qml/assets/*.ico",
+    "qml/assets/*.ico", "qml/assets/structure-bridge.jpg",
     "qml/assets/sensors/*.jpg",
     "qml/i18n/*.js",
     "qml/i18n/*.json",

@@ -60,11 +60,14 @@ def test_node_red_settings_replace_desktop_broker_controls() -> None:
 def test_motion_panel_header_and_toolbar_structure() -> None:
     qml_root = I18N_DIR.parent
     panel = (qml_root / "components" / "sensor" / "MotionChartPanel.qml").read_text(encoding="utf-8")
-    visible_series = panel.index('I18n.t("common.visibleSeries"')
-    toolbar = panel.index('I18n.t("common.freeze"')
-    chart_host = panel.index('id: chartHost')
-    assert visible_series < toolbar < chart_host
-    assert "Layout.alignment: Qt.AlignRight | Qt.AlignVCenter" in panel
+    title = panel[panel.index("id: titleRow"):panel.index("id: controls")]
+    controls = panel[panel.index("id: controls"):panel.index("id: seriesFlow")]
+    series = panel[panel.index("id: seriesFlow"):panel.index("id: chartHost")]
+    assert "Layout.row: 0" in title
+    assert "Layout.row: headerGrid.columns === 3 ? 0 : 1" in controls
+    assert "Layout.row: 0" in series
+    assert "Layout.column: headerGrid.columns - 1" in series
+    assert "Layout.alignment: Qt.AlignRight | Qt.AlignVCenter" in series
 
 
 def test_icon_scale_and_shared_component_extraction() -> None:

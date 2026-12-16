@@ -22,7 +22,7 @@ bucket and remove it when finished.
 With local Node-RED and InfluxDB installed and stopped, launch SEAM. Check that
 both start and that **Connect** in the InfluxDB workspace opens the web UI.
 Disconnect each workspace and verify its managed process exits. Reconnect and
-close SEAM, then verify both processes exit. Repeat with each server started
+close SEAM, verify the progress dialog names both processes and remains visible during shutdown, then verify both processes exit. Repeat with each server started
 outside SEAM and check that Disconnect and closing SEAM leave them running.
 Clear **Start local server when needed** on both workspace pages. Reopen SEAM
 with both loopback ports free and verify that it leaves them free. Start the
@@ -127,3 +127,26 @@ returns. Enter a server, organization, bucket, and token in the Settings
 form, test and save, then reopen first setup and check the same values load
 with the token masked. Open Scan Remote Device and confirm its table headers
 stay visible before scanning, during a scan, and after a failed scan.
+
+
+Check the toolbar at the default and minimum window widths. The search stays
+centered when the notifications sidebar opens. Verify that the window buttons
+minimize, maximize, restore, and close the app. On both light and dark themes,
+right-click text in a search field and a multiline editor. Verify the icons,
+selection commands, and disabled states. Scroll a page through both ends and
+check that its fades disappear at the corresponding boundaries.
+
+Open the same sensor through both the Location and Sensor pages. Check that
+their maps show the same group shading and sensor markers.
+
+On Dashboard, switch among Grid, List and Map while a search filter is active.
+Narrow a live motion panel and verify its series toggles stay on the title row.
+Open history from each BeanDevice profile and select an outage on the time
+axis. Check that the trace breaks, and compare the exported endpoints with the
+selected range. Start and stop both local services, then restart SEAM and
+verify that the notices are still present and that the time filter works.
+
+In Add Sensor or Sensor Settings, choose an icon for a custom metric. Reopen
+the form and verify that the icon is retained. Confirm both the Sensor and
+Location cards use it. Switch between two sensors with distinct coordinates
+and confirm that the Location map highlights and centers the selected sensor.

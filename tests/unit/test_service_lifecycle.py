@@ -123,7 +123,14 @@ def test_desktop_service_ownership(
             wait_for(lambda: len(node_ready) == 2 and len(influx_ready) == 2)
             assert node_ready[-1] == "" and influx_ready[-1] == (endpoint, "")
 
-        backend.stopServices()
+        assert backend.managedServicesForShutdown() == (["Node-RED", "InfluxDB"] if owns_services else [])
+        shutdown_finished: list[bool] = []
+        backend.shutdownFinished.connect(lambda: shutdown_finished.append(True))
+        backend.beginShutdown()
+        backend.beginShutdown()
+        assert not shutdown_finished
+        wait_for(lambda: bool(shutdown_finished))
+        assert shutdown_finished == [True]
         assert is_listening(influx_port) == external
         assert is_listening(node_port) == external
     finally:

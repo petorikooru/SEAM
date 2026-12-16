@@ -10,7 +10,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 
-from PySide6.QtCore import QMessageLogContext, QtMsgType, QTimer, qInstallMessageHandler
+from PySide6.QtCore import QMessageLogContext, QTimer, QtMsgType, qInstallMessageHandler
 from PySide6.QtGui import QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication
@@ -20,8 +20,8 @@ from kai_bridge_inspection.logging.configuration import configure_logging
 from .bootstrap import bootstrap_desktop
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
-QML_DIR     = PACKAGE_DIR / "qml"
-ASSETS_DIR  = QML_DIR / "assets"
+QML_DIR = PACKAGE_DIR / "qml"
+ASSETS_DIR = QML_DIR / "assets"
 
 _QT_LOG_LEVELS = {
     QtMsgType.QtDebugMsg: logging.DEBUG,
@@ -57,7 +57,8 @@ def main() -> int:
         console_enabled=debug,
     )
     qInstallMessageHandler(_log_qt_message)
-    application.setApplicationName("KAI Bridge Inspection")
+    application.setApplicationName("SEAM")
+    application.setDesktopFileName("seam")
     application.setOrganizationName("KAI")
     application.setWindowIcon(QIcon(str(ASSETS_DIR / "KAI.svg")))
 

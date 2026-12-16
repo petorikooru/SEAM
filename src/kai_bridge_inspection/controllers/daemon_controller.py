@@ -61,6 +61,7 @@ class DaemonController(QObject):
     nodeRedReady = Signal(QUrl, str)
     nodeRedInstallNeeded = Signal()
     nodeRedProcessChanged = Signal()
+    nodeRedServiceChanged = Signal(bool)
     _batchCommitted = Signal(object)
     storageError = Signal(str)
 
@@ -161,6 +162,10 @@ class DaemonController(QObject):
     def nodeRedProcessActive(self) -> bool:
         return self._node_red_process is not None or self._node_red_probe is not None
 
+    @Property(bool, notify=nodeRedProcessChanged)
+    def nodeRedConnecting(self) -> bool:
+        return self._node_red_probe is not None
+
     def _connect_node_red(self, address: str, port: str, *, automatic: bool) -> None:
         if address == "::1":
             address = "[::1]"
@@ -243,11 +248,12 @@ class DaemonController(QObject):
                 process.setArguments(args)
                 process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
                 process.setStandardOutputFile(str(log_path), QIODevice.OpenModeFlag.Append)
+                process.started.connect(lambda: self.nodeRedServiceChanged.emit(True))
                 process.finished.connect(lambda *_: self._node_red_process_ended(process))
 
                 def process_error(error: QProcess.ProcessError) -> None:
                     if error == QProcess.ProcessError.FailedToStart:
-                        self._node_red_process_ended(process)
+                        self._node_red_process_ended(process, started=False)
                         finish(f"Node-RED could not be started: {process.errorString()}")
 
                 process.errorOccurred.connect(process_error)
@@ -279,12 +285,14 @@ class DaemonController(QObject):
             probe.deleteLater()
             self.nodeRedProcessChanged.emit()
 
-    def _node_red_process_ended(self, process: QProcess) -> None:
+    def _node_red_process_ended(self, process: QProcess, *, started: bool = True) -> None:
         if self._node_red_process is process:
             self._node_red_process = None
             self._node_red_stopping = False
             self.nodeRedProcessChanged.emit()
             process.deleteLater()
+            if started:
+                self.nodeRedServiceChanged.emit(False)
 
     @Slot()
     def stopNodeRed(self) -> None:
@@ -349,12 +357,23 @@ class DaemonController(QObject):
     def refreshStatus(self) -> None:
         self.statusChanged.emit(self._status_snapshot())
 
-    def close(self) -> None:
-        self.stopNodeRed()
+    @property
+    def owns_node_red_process(self) -> bool:
+        process = self._node_red_process
+        return process is not None and process.state() != QProcess.ProcessState.NotRunning
+
+    def wait_for_node_red_exit(self) -> None:
         process = self._node_red_process
         if process is not None and not process.waitForFinished(5_000):
             self._kill_node_red(process)
             process.waitForFinished(2_000)
+
+    def close(self) -> None:
+        self.stopNodeRed()
+        self.wait_for_node_red_exit()
+        self.close_telemetry()
+
+    def close_telemetry(self) -> None:
         self._writer.flush(timeout_seconds=5.0)
         self._writer.stop(timeout_seconds=5.0)
         self._repository.close()

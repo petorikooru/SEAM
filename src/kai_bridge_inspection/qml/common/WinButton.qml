@@ -10,7 +10,7 @@ Button {
     property bool isAccent: false
     property bool isDanger: false
     property bool isQuiet: false
-    property int cornerRadius: 8
+    property int cornerRadius: Theme.cornerRadius
 
     property string iconName: ""
 
@@ -27,7 +27,7 @@ Button {
             id: buttonContent
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width)
-            spacing: 8
+            spacing: Theme.mediumSpacing
 
             LucideIcon {
                 visible: control.iconName !== ""
@@ -44,7 +44,7 @@ Button {
                 font.family: Theme.fontFamily
                 font.pixelSize: 14
                 font.bold: control.isAccent
-                color: !control.enabled ? Theme.disabledText : control.isAccent ? Theme.accentText : control.isDanger ? (control.hovered ? "white" : Theme.danger) : Theme.text
+                color: !control.enabled ? Theme.disabledText : control.isAccent ? Theme.accentText : control.isDanger ? "white" : Theme.text
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
@@ -57,8 +57,8 @@ Button {
 
     background: Rectangle {
         radius: control.cornerRadius
-        border.color: control.visualFocus ? Theme.text : control.isAccent || control.isQuiet ? "transparent" : control.isDanger ? Theme.danger : Theme.border
-        border.width: control.visualFocus ? 2 : control.isAccent || control.isQuiet ? 0 : 1
+        border.color: control.visualFocus ? Theme.text : control.isAccent || control.isQuiet || control.isDanger ? "transparent" : Theme.border
+        border.width: control.visualFocus ? 2 : control.isAccent || control.isQuiet || control.isDanger ? 0 : 1
 
         color: {
             if (!control.enabled)
@@ -66,7 +66,7 @@ Button {
             if (control.isAccent)
                 return control.down ? Theme.accentPressed : (control.hovered ? Theme.accentHover : Theme.accent);
             if (control.isDanger)
-                return control.down ? Theme.dangerPressed : (control.hovered ? Theme.danger : "transparent");
+                return control.down ? Theme.destructivePressed : (control.hovered ? Theme.destructiveHover : Theme.destructiveFill);
             if (control.isQuiet)
                 return control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : "transparent");
             return control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : Theme.controlBg);

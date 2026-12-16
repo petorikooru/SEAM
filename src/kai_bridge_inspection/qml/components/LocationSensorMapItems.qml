@@ -4,11 +4,13 @@ import QtLocation
 import QtPositioning
 
 import "../"
+import "../common"
 
 MapItemView {
     id: sensorMapView
 
     property bool selectable: true
+    property string selectedSensorName: ""
     signal sensorSelected(string sensorName)
 
     delegate: MapQuickItem {
@@ -20,7 +22,8 @@ MapItemView {
         required property int colorIndex
         required property int markerOffset
 
-        z: 2
+        readonly property bool selected: sensorName === sensorMapView.selectedSensorName
+        z: selected ? 3 : 2
         coordinate: QtPositioning.coordinate(sensorLat, sensorLon)
         anchorPoint.x: pin.width / 2
         anchorPoint.y: pin.height / 2 + markerOffset
@@ -31,8 +34,8 @@ MapItemView {
             height: 24
             radius: 6
             color: Theme.locationGroupColor(marker.colorIndex)
-            border.color: "white"
-            border.width: 2
+            border.color: marker.selected ? Theme.accent : "white"
+            border.width: marker.selected ? 3 : 2
 
             LucideIcon {
                 anchors.centerIn: parent
@@ -50,9 +53,11 @@ MapItemView {
                 onClicked: sensorMapView.sensorSelected(marker.sensorName)
             }
 
-            ToolTip.visible: sensorMouse.containsMouse
-            ToolTip.text: marker.locationName + " / " + marker.sensorName
-            ToolTip.delay: 250
+            ThemedToolTip {
+                visible: sensorMouse.containsMouse
+                text: marker.locationName + " / " + marker.sensorName
+                delay: 250
+            }
         }
     }
 }

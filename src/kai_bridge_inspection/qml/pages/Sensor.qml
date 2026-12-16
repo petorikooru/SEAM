@@ -19,6 +19,16 @@ Item {
     readonly property bool hasAcceleration: !splitStreams || ["ACC/X", "ACC/Y", "ACC/Z"].some(metric => streamMetrics.includes(metric))
     readonly property bool hasInclination: !splitStreams || ["ACC/ROLL", "ACC/PITCH"].some(metric => streamMetrics.includes(metric))
 
+    property var locationGroup: null
+    readonly property var groupMarkerCoordinates: {
+        if (!locationGroup)
+            return [];
+        const points = locationGroup.sensorCoordinates.filter(point => point.name !== sensorName);
+        if (Number.isFinite(mapLat) && Number.isFinite(mapLon))
+            points.push({name: sensorName, lat: mapLat, lon: mapLon});
+        return points;
+    }
+
     property real mapLat: -6.917464
     property real mapLon: 107.619123
 
@@ -257,8 +267,14 @@ Item {
 
     function loadSensorMeta() {
         sensorData = typeof backend !== "undefined" ? (backend.getSensorData(sensorName, false) || ({})) : ({});
-        mapLat = Number(sensorData.gnss_lat || sensorData.GNSS_LAT || -6.917464);
-        mapLon = Number(sensorData.gnss_lon || sensorData.GNSS_LON || 107.619123);
+        mapLat = Number(sensorData.GNSS_LAT ?? sensorData.gnss_lat ?? -6.917464);
+        mapLon = Number(sensorData.GNSS_LON ?? sensorData.gnss_lon ?? 107.619123);
+        const location = sensorData.location_name && backend.getLocationData(sensorData.location_name);
+        locationGroup = location && location.name ? {
+            name: location.name, lat: Number(location.lat), lon: Number(location.lon),
+            colorIndex: backend.getLocationNames().indexOf(location.name),
+            sensorCoordinates: location.sensorCoordinates || []
+        } : null;
 
         resetLiveMetrics();
         const current = Object.create(null);
@@ -310,7 +326,7 @@ Item {
         lazyLoadTimer.restart();
     }
 
-    ScrollView {
+    FadingScrollView {
         id: sensorScroll
         objectName: "sensorScroll"
         anchors.fill: parent
@@ -353,8 +369,8 @@ Item {
                     }
                     onHistoryRequested: historyChartDialog.openHistory(page.sensorName)
                     onDeleteRequested: {
-                        if (typeof backend !== "undefined")
-                            backend.deleteSensor(page.sensorName);
+                        if (typeof root !== "undefined")
+                            root.confirmDeletion("sensor", page.sensorName);
                     }
                     onCancelRequested: {
                         page.isEditing = false;
@@ -381,8 +397,13 @@ Item {
                     Layout.fillHeight: true
                     Layout.minimumWidth: 340
                     Layout.minimumHeight: 320
+                    sensorName: page.sensorName
                     latitude: page.mapLat
                     longitude: page.mapLon
+                    groups: page.locationGroup ? [page.locationGroup] : []
+                    markerGroups: page.locationGroup ? [Object.assign({}, page.locationGroup, {
+                        sensorCoordinates: page.groupMarkerCoordinates
+                    })] : []
                 }
             }
 

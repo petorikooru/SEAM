@@ -19,7 +19,7 @@ Button {
     Accessible.name: tip
 
     background: Rectangle {
-        radius: 8
+        radius: Theme.cornerRadius
         color: control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : control.normalColor)
         border.color: control.visualFocus ? Theme.text : (control.hovered ? Theme.borderLight : Theme.border)
         border.width: control.visualFocus ? 2 : 1
@@ -31,7 +31,9 @@ Button {
         color: control.enabled ? control.iconColor : Theme.disabledText
     }
 
-    ToolTip.visible: control.hovered && control.tip.length > 0
-    ToolTip.text: control.tip
-    ToolTip.delay: 350
+    ThemedToolTip {
+        visible: (control.hovered || control.visualFocus) && control.tip.length > 0
+        text: control.tip
+        delay: 350
+    }
 }

@@ -59,8 +59,7 @@ The launcher checks whether a local service is already listening on the
 default port, 8086. It starts the selected executable with its normal
 configuration and writes startup output to `influxd.log` in the local app
 data directory. The icon changes to a square while the process is running. Click it to stop
-the process started by this SEAM session. The process can continue after
-SEAM closes. A local instance started outside this SEAM session appears
+the process started by this SEAM session. Closing SEAM also stops the process started by this session after pending telemetry work is finished. A local instance started outside this SEAM session appears
 as running in Settings and remains controlled by its original launcher.
 Use **Test connection** in the connection form to verify that the server and
 bucket are ready.
@@ -119,7 +118,9 @@ hints prefill setup for profiles without a connection.
 Preset ranges end at workstation time. A history overview requests all
 selected axes together. InfluxDB returns the first reading per time window
 and the final reading per metric. When the sampled spacing suggests an outage,
-SEAM verifies the gap with first and last readings from smaller windows.
+SEAM reuses the preview’s first readings and fetches only the last readings
+for the suspected gap range in one bulk lookup. A timeout can trigger a split retry.
+The chart breaks its trace across confirmed outages.
 The graph keeps the original timestamps and a bounded number of points.
 For a fixed range, SEAM sizes the windows directly from the selected times.
 Only open-ended ranges need a separate lookup for the actual recording bounds.
@@ -149,7 +150,7 @@ read-only mode and remembers the selection on this workstation. The chart
 shows the source name and opens with **All data** for the archive. You can
 still set a custom range and drag to load exact readings from a smaller
 selection. **Export All Parameters** uses the source displayed by the chart
-when you open the export dialog. Choose **Use InfluxDB** to return to the
+when you open the export dialog. Choose **Close archive** to return to the
 InfluxDB bucket, including readings collected after the archive was created.
 
 SEAM opens the archive in place. If you need to copy a database that is
@@ -198,3 +199,93 @@ after the workbook has been completed and cancellation has been checked.
 Keep consistent SQLite backups for rollback. To copy a database while its
 writer is active, use SQLite’s online backup mechanism so the snapshot
 includes committed WAL data.
+
+### Diagnose slow InfluxDB history
+
+Start SEAM from a terminal with profiling enabled. On Linux or macOS, run
+`SEAM_INFLUX_HISTORY_DEBUG=1 seam`. In Windows PowerShell, run
+`$env:SEAM_INFLUX_HISTORY_DEBUG = "1"` and then launch SEAM from that shell.
+Reproduce one slow history load, then look for `Influx history` in
+`desktop.log` in the app data folder. These entries are written even with
+console debug logging disabled.
+
+- `stage` identifies the bounds lookup, exact selection probe, preview
+  windows, gap-edge lookup, or metric discovery. Multiple lines can belong
+  to one history load. Discovery supplies the metric picker and uses a
+  separate worker from chart requests.
+- `headers_ms` and `first_row_ms` are elapsed times from the start of the HTTP
+  request. `total_ms` includes response consumption and client processing.
+  `rows` counts returned data rows, which may represent a sampled preview.
+- `flux_ms` contains the durations reported by InfluxDB, including planning,
+  queueing, and execution. A selection probe may close the stream as soon as
+  it finds enough rows to switch to sampling. Such a probe has
+  `status=closed_early` and may have no server timing summary.
+
+The diagnostic logs omit credentials, server addresses, query text, and
+telemetry values. Profiling adds overhead. Set the variable to `timing` for
+client-side measurements without Flux profiling, or remove it and restart
+to return to normal logging.
+
+To measure whether metric discovery competes with chart queries, use the same
+sensor, time interval, and axes on each run. For an active-discovery run,
+restart SEAM and open History on a non-NemoSense sensor, then verify that
+`stage=metric-discovery` appears. For an idle-discovery run, restart with
+`SEAM_INFLUX_HISTORY_SKIP_DISCOVERY=1` as well as the same timing setting.
+Configured and preset metrics stay available. Extra historical metrics are
+omitted for that run. Compare `preview-windows` timings and repeat both
+conditions to account for timing variation. Remove the skip variable and
+restart to restore discovery.
+
+For a deeper preview trace, use `SEAM_INFLUX_HISTORY_DEBUG=operators`.
+Only preview-window queries receive Flux operator profiling. Other history
+stages still log client timings. Each preview query adds a second line with
+the same ID, server-reported scanned values and bytes, and the eight operators
+with the highest cumulative durations and their call counts. Operator totals
+can overlap. Compare them by rank, and use `total_ms` for wall-clock time.
+The server can report zero scan counters even when the query returns readings.
+The diagnostic omits operator labels and query plans.
+
+### Experimental compact preview for a closed recording
+
+The optional backfill creates a new measurement in the configured InfluxDB
+bucket. It copies numeric readings in five-minute chunks and uses a stable
+batch tag. Duplicate timestamps retain their storage order through numbered
+slots. The utility publishes its local manifest only after verifying the raw
+and compact numeric counts by metric. Backfill consumes extra storage and
+requires bucket write access. Each attempt creates a separate measurement,
+including attempts that stop before the manifest is published.
+
+Use a recording whose device and timestamp range will receive no more writes,
+including late uploads or imports. Run from the repo with the same connection
+variables used by SEAM. Pass the device ID and exact inclusive UTC Unix
+nanosecond bounds:
+
+```bash
+python tools/backfill_influx_preview.py DEVICE_ID START_NS END_NS preview.json --closed-recording
+SEAM_INFLUX_PREVIEW_MANIFEST="$PWD/preview.json" seam
+```
+
+Only chart overviews with an explicit time range fully covered by the manifest
+and using the same server, organization, bucket and device can use the compact
+measurement. The range comparison uses source time after clock alignment.
+**All data**, exact selections, and exports read the raw measurement. Remove
+the environment variable and restart SEAM to disable the compact preview. If
+the recording changes, disable the manifest and rebuild it from the closed
+recording before enabling it again.
+
+### Location and sensor deletion
+
+SEAM asks for confirmation before removing catalogue entries. A location
+deletion includes its registered sensors. When a registered sensor uses a
+SEAM-managed BeanDevice Streaming route, SEAM checks and removes its owned
+Node-RED nodes before removing the catalogue entry. Shared brokers and
+unmanaged flows are retained. A failed route cleanup leaves the catalogue
+entries available for retry. The notification sidebar records the outcome.
+
+To recover an already deleted location, import a configuration export from
+before the deletion, or recover the catalogue from a pre-deletion settings
+backup. A restored catalogue can reconnect to telemetry and routes that
+still exist. If you have no backup, recreate the location and sensors with
+their previous device IDs, WebSocket paths and profiles. Check Node-RED for
+the old route definitions. Existing readings can be viewed under the
+recreated sensor when it uses the same device ID and data source.

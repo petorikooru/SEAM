@@ -42,6 +42,11 @@ The desktop uses **PySide6/QML**, **InfluxDB 2.x** for telemetry, and **SQLite**
 - Keep business logic, input validation, and persistence in Python; expose small, documented Qt models/properties/slots to QML. Keep QML focused on presentation and user interaction.
 - Update `pyproject.toml`, `uv.lock` if used, launch instructions, and packaging scripts when changing the binding. Verify all QML files and assets still ship in the installed application.
 
+## Desktop interaction
+
+- Follow the [KDE Human Interface Guidelines](https://develop.kde.org/hig/) for new or revised QML. Preserve the desktop shell’s accessible window controls and use responsive Qt Quick layouts, shared theme spacing, and accessible progress and status controls. See [desktop interface conventions](docs/localization-and-icons.md#desktop-interface).
+- Keep SEAM as the public app, distribution, and installer name. Retain stable data paths and compatibility identifiers for upgrades.
+
 ## Icons: Lucide SVG only
 
 - Replace every UI icon rendered through Nerd Font glyphs, icon-font codepoints, Unicode fallback symbols, or other icon fonts with an official **Lucide SVG**. Ordinary text, units, application logos, and non-icon illustrations are outside this replacement scope.

@@ -10,7 +10,8 @@ def test_location_preserves_metrics_from_partial_telemetry_batches() -> None:
     source = (QML / "pages" / "Location.qml").read_text(encoding="utf-8")
     assert "page.updateLiveMetrics(data, false)" in source
     assert "getSensorData(selectedSensorName, false)" in source
-    assert "updateLiveMetrics(selectedSensorData, true)" not in source
+    assert "updateLiveMetrics(selectedSensorData, true)" in source
+    assert "updateSelectedCoordinate(selectedSensorData, true)" in source
     assert "BAT_FUEL_GAUGE_REPSOC" in source
     assert "page.readingTimes[field] >= 15000" in source
 

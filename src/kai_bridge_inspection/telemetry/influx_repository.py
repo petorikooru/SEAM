@@ -5,6 +5,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
+import os
+import re
+import tempfile
 from base64 import b64decode, b64encode
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
@@ -14,6 +18,7 @@ from functools import lru_cache
 from gzip import compress
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
+from pathlib import Path
 from threading import Event
 from time import monotonic
 from urllib.parse import urlencode, urlsplit
@@ -24,7 +29,11 @@ from kai_bridge_inspection.domain.models import HistoricalQuery, TelemetryPage, 
 from kai_bridge_inspection.settings.influx import INFLUX_SETUP_REQUIRED, InfluxConnection
 from kai_bridge_inspection.telemetry.history_range import HistoryPreview
 
+LOGGER = logging.getLogger(__name__)
+
 _MEASUREMENT = "seam_telemetry_v1"
+_PREVIEW_PREFIX = "seam_preview_"
+_PREVIEW_CHUNK_NS = 300_000_000_000
 _MAX_TIMESTAMP_NS = 2**63 - 2
 _POINT_FIELDS = tuple(field.name for field in fields(TelemetryPoint))
 _IMPORT_BODY_LIMIT = 8 * 1024 * 1024
@@ -60,9 +69,10 @@ _HistoryReading = tuple[int, str, str, float, int]
 class InfluxTelemetryRepository:
     """Store source time in the index and preserve original scalar types in the row."""
 
-    def __init__(self, connection: InfluxConnection | None = None) -> None:
+    def __init__(self, connection: InfluxConnection | None = None, *, _measurement: str = _MEASUREMENT) -> None:
         # The desktop accepts 4 MiB envelopes; escaped JSON can expand in storage.
         csv.field_size_limit(max(csv.field_size_limit(), 32 * 1024 * 1024))
+        self._measurement = _measurement
         self._config = connection if connection is not None else InfluxConnection.from_environment()
 
     @property
@@ -133,7 +143,9 @@ class InfluxTelemetryRepository:
                 connection.close()
 
     @staticmethod
-    def _line(point: TelemetryPoint, batch_id: str, occurrence: int) -> str:
+    def _line(
+        point: TelemetryPoint, batch_id: str, occurrence: int, measurement: str = _MEASUREMENT,
+    ) -> str:
         payload = {name: getattr(point, name) for name in _POINT_FIELDS}
         if not isinstance(point.tags, dict):
             payload["tags"] = dict(point.tags)
@@ -148,7 +160,7 @@ class InfluxTelemetryRepository:
             f"occurrence={occurrence:08d},protocol={_tag_digest(point.protocol)},"
             f"topic={_tag_digest(point.mqtt_topic)}"
         )
-        return f'{_MEASUREMENT},{tags} {field}="{encoded}" {point.timestamp_ns}'
+        return f'{measurement},{tags} {field}="{encoded}" {point.timestamp_ns}'
 
     def write_batch(self, points: Sequence[TelemetryPoint], *, batch_id: str | None = None) -> int:
         if not points:
@@ -242,7 +254,7 @@ class InfluxTelemetryRepository:
             start = stop - 1
             predicate = "false"
         else:
-            filters = [f'r._measurement == "{_MEASUREMENT}"']
+            filters = [f'r._measurement == "{self._measurement}"']
             if numeric:
                 filters.append('r._field == "numeric"')
             for column, value in (("device", query.device_id), ("metric", query.metric_name)):
@@ -261,27 +273,114 @@ class InfluxTelemetryRepository:
             f" |> filter(fn: (r) => {predicate})"
         )
 
-    def _rows(self, script: str, *, timeout: float = 30) -> Generator[dict[str, str], None, None]:
+    def _history_rows(
+        self, script: str, stage: str, *, timeout: float = 30,
+    ) -> Generator[dict[str, str], None, None]:
+        mode = os.getenv("SEAM_INFLUX_HISTORY_DEBUG", "")
+        if mode in {"1", "timing", "operators"}:
+            operators = mode == "operators" and stage == "preview-windows"
+            return self._rows(
+                script, timeout=timeout, debug_stage=stage,
+                profile=mode == "1" or operators, operators=operators,
+            )
+        return self._rows(script, timeout=timeout)
+
+    def _rows(
+        self, script: str, *, timeout: float = 30, debug_stage: str = "", profile: bool = False,
+        operators: bool = False,
+    ) -> Generator[dict[str, str], None, None]:
+        query_id = uuid4().hex[:8] if debug_stage else ""
+        if profile:
+            # Flux requires imports before options.
+            lines = script.splitlines()
+            first_statement = next((i for i, line in enumerate(lines) if not line.startswith("import ")), len(lines))
+            profilers = ["query", "operator"] if operators else ["query"]
+            lines.insert(first_statement, f"option profiler.enabledProfilers = {json.dumps(profilers)}")
+            script = 'import "profiler"\n' + "\n".join(lines)
         body = json.dumps({"query": script, "dialect": {"annotations": []}}).encode()
-        with (
-            self._post(
-                "/api/v2/query", {"org": self._connection.org}, body, "application/json", "text/csv", timeout=timeout,
-            ) as response,
-            io.TextIOWrapper(response, encoding="utf-8", newline="") as stream,
-        ):
-            header: list[str] = []
-            for row in csv.reader(stream):
-                if not row:
-                    header = []
-                elif row[0].startswith("#"):
-                    continue
-                elif not header:
-                    header = row
-                else:
-                    record = dict(zip(header, row, strict=True))
-                    if record.get("error"):
-                        raise TelemetryStorageError("InfluxDB failed while returning query results.")
-                    yield record
+        started = monotonic() if debug_stage else 0
+        headers_at = first_row_at = None
+        count = 0
+        status = "complete"
+        server_timings: dict[str, float] = {}
+        scan_counts: dict[str, int] = {}
+        operator_stats: list[tuple[int, str, int]] = []
+        try:
+            with (
+                self._post(
+                    "/api/v2/query", {"org": self._connection.org}, body,
+                    "application/json", "text/csv", timeout=timeout,
+                ) as response,
+                io.TextIOWrapper(response, encoding="utf-8", newline="") as stream,
+            ):
+                if debug_stage:
+                    headers_at = monotonic()
+                header: list[str] = []
+                for row in csv.reader(stream):
+                    if not row:
+                        header = []
+                    elif row[0].startswith("#"):
+                        continue
+                    elif not header:
+                        header = row
+                    else:
+                        record = dict(zip(header, row, strict=True))
+                        if record.get("error"):
+                            raise TelemetryStorageError("InfluxDB failed while returning query results.")
+                        if profile and (
+                            record.get("_measurement") in {"profiler/query", "profiler/operator"}
+                            or record.get("result") == "_profiler"
+                        ):
+                            for field in (
+                                "TotalDuration", "CompileDuration", "QueueDuration",
+                                "RequeueDuration", "PlanDuration", "ExecuteDuration",
+                            ):
+                                value = record.get(field, "")
+                                if value.isdecimal():
+                                    server_timings[field] = round(int(value) / 1_000_000, 3)
+                            if operators:
+                                for field in ("influxdb/scanned-values", "influxdb/scanned-bytes"):
+                                    value = record.get(field, "")
+                                    if value.isdecimal():
+                                        scan_counts[field] = int(value)
+                                duration = record.get("DurationSum", "")
+                                calls = record.get("Count", "")
+                                if duration.isdecimal() and calls.isdecimal():
+                                    # The operation type is sufficient for diagnostics.
+                                    # Labels and query plans can contain query details.
+                                    operator_stats.append((int(duration), record.get("Type", ""), int(calls)))
+                            continue
+                        if debug_stage:
+                            if first_row_at is None:
+                                first_row_at = monotonic()
+                            count += 1
+                        yield record
+        except GeneratorExit:
+            status = "closed_early"
+            raise
+        except Exception as exc:
+            status = type(exc).__name__
+            raise
+        finally:
+            if debug_stage:
+                LOGGER.info(
+                    "Influx history %s stage=%s status=%s headers_ms=%s first_row_ms=%s "
+                    "total_ms=%.1f rows=%d flux_ms=%s",
+                    query_id, debug_stage, status,
+                    round((headers_at - started) * 1000, 1) if headers_at is not None else "-",
+                    round((first_row_at - started) * 1000, 1) if first_row_at is not None else "-",
+                    (monotonic() - started) * 1000, count, server_timings,
+                )
+
+            if operators:
+                top = [
+                    (operation, round(duration / 1_000_000, 3), calls)
+                    for duration, operation, calls in sorted(operator_stats, reverse=True)[:8]
+                ]
+                LOGGER.info(
+                    "Influx history %s stage=%s scan=%s top_operators=(type,duration_sum_ms,calls) %s",
+                    query_id, debug_stage, scan_counts, top,
+                )
 
     @staticmethod
     def _point(row: dict[str, str]) -> TelemetryPoint:
@@ -352,10 +451,15 @@ class InfluxTelemetryRepository:
         return sorted(row["_value"] for row in self._rows(script))
 
     def list_metrics(self, device_id: str) -> Sequence[str]:
-        script = self._source(HistoricalQuery(device_id=device_id), numeric=True)
-        return sorted(row["_value"] for row in self._rows(
-            script + ' |> first() |> keep(columns: ["metric"]) |> group() |> distinct(column: "metric")'
-        ))
+        predicate = f'r._measurement == "{_MEASUREMENT}" and r._field == "numeric"'
+        if device_id:
+            predicate += f" and r.device == {_flux_string(device_id)}"
+        script = (
+            'import "influxdata/influxdb/schema"\n'
+            f'schema.tagValues(bucket: {_flux_string(self._connection.bucket)}, tag: "metric", '
+            f'start: time(v: 0), stop: time(v: {_MAX_TIMESTAMP_NS + 1}), predicate: (r) => {predicate})'
+        )
+        return sorted(row["_value"] for row in self._history_rows(script, "metric-discovery"))
 
     def purge_before(self, timestamp_ns: int) -> int:
         raise ConfigurationError("Manage telemetry retention through the InfluxDB bucket.")
@@ -392,7 +496,7 @@ class InfluxTelemetryRepository:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise InfluxQueryTimeout("Selection probe timed out.")
-                with closing(self._rows(script, timeout=remaining)) as rows:
+                with closing(self._history_rows(script, "selection-probe", timeout=remaining)) as rows:
                     for row in rows:
                         if cancel is not None and cancel.is_set():
                             raise CancelledError
@@ -442,6 +546,94 @@ class InfluxTelemetryRepository:
         points = sorted(point for series in previews.values() for point in series.points)
         return points[:max(1, query.max_points)]
 
+    def _preview_connection_id(self) -> str:
+        connection = self._connection
+        identity = json.dumps([connection.url.rstrip("/"), connection.org, connection.bucket])
+        return sha256(identity.encode()).hexdigest()
+
+    def backfill_history_preview(self, query: HistoricalQuery, manifest: Path) -> int:
+        """Publish a numeric preview of a closed range after verifying its row counts."""
+        start, end = query.start_timestamp_ns, query.end_timestamp_ns
+        if (
+            not query.device_id or query.metric_name or query.mqtt_topic or query.protocol
+            or not 0 < start <= end <= _MAX_TIMESTAMP_NS
+        ):
+            raise ConfigurationError("Preview backfill requires one device and a closed, unfiltered UTC interval.")
+
+        measurement = _PREVIEW_PREFIX + uuid4().hex
+        compact = InfluxTelemetryRepository(self._connection, _measurement=measurement)
+        copied: dict[str, int] = {}
+        for chunk_start in range(start, end + 1, _PREVIEW_CHUNK_NS):
+            chunk = replace(query, start_timestamp_ns=chunk_start,
+                            end_timestamp_ns=min(end, chunk_start + _PREVIEW_CHUNK_NS - 1))
+            script = self._ordered(chunk, numeric=True, by_metric=True)
+            lines: list[str] = []
+            previous: tuple[str, int] | None = None
+            slot = 0
+            with closing(self._rows(script)) as rows:
+                for row in rows:
+                    point = self._point(row)
+                    key = point.metric_name, point.timestamp_ns
+                    slot = slot + 1 if key == previous else 0
+                    previous = key
+                    if slot > 99_999_999:
+                        raise TelemetryStorageError("Too many duplicate readings at one timestamp.")
+                    lines.append(self._line(point, "stable", slot, measurement))
+                    copied[point.metric_name] = copied.get(point.metric_name, 0) + 1
+                    if len(lines) == 1000:
+                        self._write_body("\n".join(lines).encode(), compressed=True)
+                        lines.clear()
+            if lines:
+                self._write_body("\n".join(lines).encode(), compressed=True)
+
+        counts = self._source(query, numeric=True) + ' |> group(columns: ["metric"]) |> count()'
+        current = {row["metric"]: int(row["_value"]) for row in self._rows(counts)}
+        if not copied or copied != current or compact.export_metric_counts(query) != copied:
+            raise TelemetryStorageError("Preview count verification failed. The manifest was not published.")
+
+        metadata = {
+            "version": 1, "connection": self._preview_connection_id(),
+            "measurement": measurement, "device": query.device_id, "start_ns": start, "end_ns": end,
+        }
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=manifest.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            try:
+                json.dump(metadata, stream)
+                stream.close()
+                temporary.replace(manifest)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return sum(copied.values())
+
+    def sample_history_overview(
+        self, query: HistoricalQuery, metrics: Sequence[str], outage_thresholds: Mapping[str, float],
+        cancel: Event | None = None, progress: Callable[[int], None] | None = None,
+    ) -> dict[str, HistoryPreview]:
+        manifest = os.getenv("SEAM_INFLUX_PREVIEW_MANIFEST")
+        if (
+            manifest and query.device_id and not query.mqtt_topic and not query.protocol
+            and 0 < query.start_timestamp_ns <= query.end_timestamp_ns
+        ):
+            try:
+                metadata = json.loads(Path(manifest).read_text(encoding="utf-8"))
+                measurement = metadata["measurement"]
+                if (
+                    metadata["version"] == 1 and metadata["connection"] == self._preview_connection_id()
+                    and metadata["device"] == query.device_id
+                    and metadata["start_ns"] <= query.start_timestamp_ns
+                    and query.end_timestamp_ns <= metadata["end_ns"]
+                    and re.fullmatch(_PREVIEW_PREFIX + r"[0-9a-f]{32}", measurement)
+                ):
+                    compact = InfluxTelemetryRepository(self._connection, _measurement=measurement)
+                    previews = compact.sample_history_group(query, metrics, outage_thresholds, cancel, progress)
+                    if previews:
+                        return previews
+            except (OSError, ValueError, KeyError, TypeError, TelemetryStorageError):
+                LOGGER.warning("Compact history preview unavailable. Falling back to raw telemetry.")
+        return self.sample_history_group(query, metrics, outage_thresholds, cancel, progress)
+
     def sample_history_group(
         self, query: HistoricalQuery, metrics: Sequence[str],
         outage_thresholds: Mapping[str, float], cancel: Event | None = None,
@@ -459,7 +651,7 @@ class InfluxTelemetryRepository:
                 f'union(tables: [{first}, {last}]) |> group() |> sort(columns: ["_time"])'
                 ' |> map(fn: (r) => ({stamp: int(v: r._time)}))'
             )
-            bounds = [int(row["stamp"]) for row in self._rows(script)]
+            bounds = [int(row["stamp"]) for row in self._history_rows(script, "bounds")]
             if not bounds:
                 return {}
             start, end = start or bounds[0], end or bounds[-1]
@@ -515,11 +707,16 @@ class InfluxTelemetryRepository:
             edges = self._history_windows(bounded, tuple(gap_ranges), width, cancel, exact_gaps=True)
             for metric, windows in edges.items():
                 previous = None
-                for _, (first_point, last_point) in sorted(windows.items()):
-                    if previous is not None and first_point[0] - previous[0] >= thresholds_ns[metric]:
-                        results[metric].gaps.append((previous[0], first_point[0]))
-                        if len(results[metric].gaps) >= query.max_points:
-                            break
+                for bucket, (_, last_point) in sorted(windows.items()):
+                    # The preview already found the earliest reading in this
+                    # window. A new window may appear while the query runs.
+                    preview_window = series[metric].get(bucket)
+                    if preview_window is not None and previous is not None:
+                        first_point = min(preview_window[0], last_point)
+                        if first_point[0] - previous[0] >= thresholds_ns[metric]:
+                            results[metric].gaps.append((previous[0], first_point[0]))
+                            if len(results[metric].gaps) >= query.max_points:
+                                break
                     previous = last_point
         if progress is not None:
             progress(90)
@@ -556,21 +753,21 @@ class InfluxTelemetryRepository:
     ) -> dict[str, dict[int, tuple[_HistoryReading, _HistoryReading]]]:
         if cancel is not None and cancel.is_set():
             raise CancelledError
-        first_query = f'{source} |> aggregateWindow(every: duration(v: {width}), fn: first, createEmpty: false)'
+        keep = ' |> keep(columns: ["metric", "batch", "occurrence", "_value"])'
         if exact_gaps:
-            last_query = f'{source} |> aggregateWindow(every: duration(v: {width}), fn: last, createEmpty: false)'
+            script = f'{source} |> aggregateWindow(every: duration(v: {width}), fn: last, createEmpty: false){keep}'
         else:
-            # Selections without a possible outage need only the final reading
-            # per metric in addition to the first reading in each chart window.
+            first_query = f'{source} |> aggregateWindow(every: duration(v: {width}), fn: first, createEmpty: false)'
+            # The preview needs the first sample in each window and the
+            # final sample of the selected range.
             last_query = (
                 f'{source} |> last() |> group(columns: ["metric"])'
                 ' |> sort(columns: ["_time", "batch", "occurrence"], desc: true) |> limit(n: 1)'
                 ' |> group(columns: ["metric", "batch", "occurrence"])'
             )
-        keep = ' |> keep(columns: ["metric", "batch", "occurrence", "_value"])'
-        script = f'union(tables: [{first_query}{keep}, {last_query}{keep}])'
+            script = f'union(tables: [{first_query}{keep}, {last_query}{keep}])'
         windows: dict[str, dict[int, tuple[_HistoryReading, _HistoryReading]]] = {}
-        with closing(self._rows(script)) as rows:
+        with closing(self._history_rows(script, "gap-edges" if exact_gaps else "preview-windows")) as rows:
             for row in rows:
                 if cancel is not None and cancel.is_set():
                     raise CancelledError

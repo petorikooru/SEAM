@@ -1,4 +1,4 @@
-KAI BRIDGE INSPECTION v5.2.0 - INSTALLER PACKAGE
+SEAM v5.2.0 - INSTALLER PACKAGE
 ================================================
 
 WINDOWS

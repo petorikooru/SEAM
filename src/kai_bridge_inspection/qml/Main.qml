@@ -17,13 +17,126 @@ ApplicationWindow {
     visible: true
     title: I18n.t("app.title", "SEAM")
     flags: Qt.Window | Qt.FramelessWindowHint
-    color: "transparent"
+    color: Theme.sidebarBg
     font.family: Theme.fontFamily
+    palette.window: Theme.dialog
+    palette.windowText: Theme.text
+    palette.base: Theme.card
+    palette.text: Theme.text
+    palette.button: Theme.controlBg
+    palette.buttonText: Theme.text
+    palette.highlight: Theme.followsSystem ? Theme.systemPalette.highlight : Theme.accent
+    palette.highlightedText: Theme.followsSystem ? Theme.systemPalette.highlightedText : Theme.accentText
 
-    onClosing: {
+    property bool notificationsOpen: false
+    onNotificationsOpenChanged: if (notificationsOpen) {
+        unreadNotifications = 0;
+        notificationNow = Date.now();
+    }
+
+    property bool closingServices: false
+    property bool shutdownComplete: false
+
+    onClosing: function (event) {
+        if (shutdownComplete)
+            return;
+        if (closingServices) {
+            event.accepted = false;
+            return;
+        }
         const current = mainStack.currentItem;
         if (activePage === "scanDevice" && current && current.savePassword)
             current.savePassword();
+        const services = appBackend ? appBackend.managedServicesForShutdown() : [];
+        if (!services.length)
+            return;
+        event.accepted = false;
+        closingServices = true;
+        shutdownDialog.services = services.join(", ");
+        shutdownDialog.open();
+        appBackend.beginShutdown();
+    }
+
+    Connections {
+        target: root.appBackend
+        function onShutdownFinished() {
+            root.shutdownComplete = true;
+            root.close();
+        }
+    }
+
+    Dialog {
+        id: shutdownDialog
+        objectName: "shutdownDialog"
+        property string services: ""
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 2 * Theme.largeSpacing, Theme.gridUnit * 24)
+        modal: true
+        focus: true
+        z: 1001
+        closePolicy: Popup.NoAutoClose
+        title: I18n.t("app.closing", "Closing SEAM")
+        padding: Theme.largeSpacing
+        spacing: Theme.mediumSpacing
+        background: Rectangle {
+            radius: Theme.cornerRadius * 2
+            color: Theme.dialog
+            border.color: Theme.border
+        }
+        header: Label {
+            text: shutdownDialog.title
+            color: Theme.text
+            font.bold: true
+            font.pixelSize: 18
+            topPadding: Theme.largeSpacing
+            leftPadding: Theme.largeSpacing
+            rightPadding: Theme.largeSpacing
+        }
+
+        contentItem: ColumnLayout {
+            spacing: Theme.smallSpacing
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: I18n.t("app.stoppingServices", "Stopping local services (%1) and finishing background work.").arg(shutdownDialog.services)
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                indeterminate: true
+                Accessible.name: shutdownDialog.title
+                background: Rectangle {
+                    implicitHeight: 6
+                    radius: height / 2
+                    color: Theme.controlHover
+                }
+                contentItem: Item {
+                    id: progressTrack
+                    implicitHeight: 6
+                    clip: true
+
+                    Rectangle {
+                        id: progressSegment
+                        width: progressTrack.width * 0.32
+                        height: progressTrack.height
+                        radius: height / 2
+                        color: Theme.accent
+
+                        SequentialAnimation on x {
+                            running: shutdownDialog.visible
+                            loops: Animation.Infinite
+                            NumberAnimation {
+                                from: -progressSegment.width
+                                to: progressTrack.width
+                                duration: 1250
+                                easing.type: Easing.InOutSine
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     property string activePage: "dashboard"
@@ -66,17 +179,17 @@ ApplicationWindow {
     }
 
     Shortcut {
+        enabled: !root.closingServices
         sequence: "Ctrl+K"
         onActivated: universalSearch.activate()
     }
 
-    property bool sidebarCollapsed: false
+    property bool sidebarCollapsed: compactUi
     property bool compactUi: width < 1080
 
     readonly property int expandedSidebarWidth: Math.max(250, Math.min(310, width * 0.235))
     readonly property int collapsedSidebarWidth: 76
     readonly property int activeSidebarWidth: sidebarCollapsed ? collapsedSidebarWidth : expandedSidebarWidth
-    readonly property int windowRadius: 16
 
     function refreshSidebar() {
         const names = appBackend ? appBackend.getLocationNames() : [];
@@ -120,6 +233,86 @@ ApplicationWindow {
         activePage = pageId;
     }
 
+    function confirmDeletion(kind, name) {
+        if (!appBackend || !name || deletionDialog.opened)
+            return;
+        deletionDialog.kind = kind;
+        deletionDialog.targetName = name;
+        deletionDialog.open();
+    }
+
+    Dialog {
+        id: deletionDialog
+        objectName: "deletionDialog"
+        property string kind: ""
+        property string targetName: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 490)
+        padding: Theme.largeSpacing
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        onOpened: cancelDeletion.forceActiveFocus()
+        background: Rectangle {
+            radius: Theme.cornerRadius * 2
+            color: Theme.dialog
+            border.color: Theme.border
+        }
+        contentItem: ColumnLayout {
+            spacing: Theme.mediumSpacing
+            RowLayout {
+                spacing: Theme.mediumSpacing
+                LucideIcon { icon: Icons.trash; color: Theme.danger }
+                Label {
+                    Layout.fillWidth: true
+                    text: deletionDialog.kind === "location" ? I18n.t("nav.deleteLocation", "Delete location")
+                        : I18n.t("nav.deleteSensor", "Delete sensor")
+                    color: Theme.text
+                    font.bold: true
+                    font.pixelSize: 18
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: deletionDialog.targetName
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.bold: true
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.subText
+                text: deletionDialog.kind === "location"
+                    ? qsTr("Removes the location, its sensor settings, and any routes managed by SEAM. Recorded telemetry is retained.")
+                    : qsTr("Removes the sensor settings and any route managed by SEAM. Recorded telemetry is retained.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.mediumSpacing
+                WinButton {
+                    id: cancelDeletion
+                    text: I18n.t("common.cancel", "Cancel")
+                    onClicked: deletionDialog.close()
+                }
+                WinButton {
+                    text: I18n.t("common.delete", "Delete")
+                    iconName: Icons.trash
+                    isDanger: true
+                    onClicked: deletionDialog.accept()
+                }
+            }
+        }
+        onAccepted: {
+            if (kind === "location")
+                root.appBackend.deleteLocation(targetName);
+            else
+                root.appBackend.deleteSensor(targetName);
+        }
+    }
+
     function openAddLocation() {
         locationDialog.open();
     }
@@ -128,6 +321,7 @@ ApplicationWindow {
         sensorPicker.targetLocation = locationKey || "";
         sensorPicker.open();
     }
+
 
     function toggleMaximized() {
         if (visibility === Window.Maximized)
@@ -154,12 +348,13 @@ ApplicationWindow {
             const sensor = Array.from(navigationCatalogue).find(entry => entry.kind === "sensor" && entry.name === name);
             return sensor && sensor.location ? sensor.location + " : " + name : name;
         }
-        return I18n.t("app.title", "KAI Bridge Inspection");
+        return I18n.t("app.title", "SEAM");
     }
 
     Component.onCompleted: {
+        loadNotifications();
         if (appBackend) {
-            Theme.applyTheme(appBackend.getSetting("theme", "dark"));
+            Theme.applyTheme(appBackend.getSetting("theme", "system"));
             I18n.setLanguage(appBackend.getSetting("language", "en"));
         }
         refreshSidebar();
@@ -173,26 +368,49 @@ ApplicationWindow {
     property int exportRows: 0
     property bool exportToastDismissed: false
     property int unreadNotifications: 0
+    property bool influxNotifiedRunning: false
     property var latestNotification: null
+    property var notificationHistory: []
+    property int notificationPeriod: 0
+    property double notificationNow: Date.now()
+    readonly property var filteredNotifications: notificationPeriod === 0 ? notificationHistory
+        : notificationHistory.filter(entry => entry.time >= notificationNow - notificationPeriod * 3600000)
+
+    function loadNotifications() {
+        if (!appBackend)
+            return;
+        try {
+            const entries = JSON.parse(appBackend.getSetting("notification_history", "[]"));
+            if (Array.isArray(entries))
+                notificationHistory = entries.filter(item => item && Number.isFinite(item.time)).slice(0, 500);
+        } catch (error) {
+            console.warn("Saved notifications could not be read:", error);
+        }
+    }
 
     function notify(title, message, tone) {
         const entry = {
             heading: title,
             detail: message,
             tone: tone,
-            stamp: Qt.formatTime(new Date(), "HH:mm:ss")
+            time: Date.now()
         };
-        notificationHistory.insert(0, entry);
-        if (notificationHistory.count > 50)
-            notificationHistory.remove(50);
-        if (!notificationPanel.visible)
+        notificationNow = entry.time;
+        notificationHistory = [entry].concat(notificationHistory).slice(0, 500);
+        if (appBackend)
+            appBackend.saveSetting("notification_history", JSON.stringify(notificationHistory));
+        notificationRing.restart();
+        if (!root.notificationsOpen)
             unreadNotifications++;
         latestNotification = entry;
         toastTimer.restart();
     }
 
-    ListModel {
-        id: notificationHistory
+    Timer {
+        interval: 60000
+        repeat: true
+        running: root.notificationsOpen && root.notificationPeriod !== 0
+        onTriggered: root.notificationNow = Date.now()
     }
     Timer {
         id: toastTimer
@@ -204,6 +422,15 @@ ApplicationWindow {
         target: root.appBackend
         function onNotificationRaised(title, message) {
             root.notify(title, message, "info");
+        }
+        function onInfluxLaunchFinished(status, detail) {
+            if (status === "started" && !root.influxNotifiedRunning) {
+                root.influxNotifiedRunning = true;
+                root.notify(I18n.t("notifications.influxStarted", "InfluxDB started"), "", "success");
+            } else if (status === "stopped" || status === "exited") {
+                root.influxNotifiedRunning = false;
+                root.notify(I18n.t("notifications.influxStopped", "InfluxDB stopped"), "", "info");
+            }
         }
         function onLegacyImportNotification(title, message, tone) {
             root.notify(title, message, tone);
@@ -233,7 +460,7 @@ ApplicationWindow {
             root.notify(error ? I18n.t("notifications.exportFailed", "Export failed") : I18n.t("notifications.exportDone", "Export complete"), root.exportTarget + "\n" + (error || qsTr("%L1 rows exported").arg(root.exportRows)), error ? "error" : "success");
         }
         function onConfigurationImported() {
-            Theme.applyTheme(root.appBackend.getSetting("theme", "dark"));
+            Theme.applyTheme(root.appBackend.getSetting("theme", "system"));
             I18n.setLanguage(root.appBackend.getSetting("language", "en"));
         }
         function onLocationAdded() {
@@ -241,6 +468,16 @@ ApplicationWindow {
         }
         function onSensorAdded() {
             root.refreshSidebar();
+        }
+        function onLocationDeleted(name) {
+            if (root.activePage === "loc_" + name)
+                root.navigateTo("dashboard", "pages/Dashboard.qml", {});
+        }
+        function onDeletionFinished(kind, name, error) {
+            const title = kind === "location"
+                ? (error ? qsTr("Location deletion failed") : qsTr("Location deleted"))
+                : (error ? qsTr("Sensor deletion failed") : qsTr("Sensor deleted"));
+            root.notify(title, error ? name + "\n" + error : name, error ? "error" : "success");
         }
         function onSensorDeleted(name) {
             if (root.activePage === "sensor_" + name)
@@ -250,6 +487,11 @@ ApplicationWindow {
 
     Connections {
         target: typeof daemonController !== "undefined" ? daemonController : null
+        function onNodeRedServiceChanged(running) {
+            root.notify(running ? I18n.t("notifications.nodeRedStarted", "Node-RED started")
+                                : I18n.t("notifications.nodeRedStopped", "Node-RED stopped"),
+                        "", running ? "success" : "info");
+        }
         function onNodeRedInstallNeeded() {
             nodeRedInstall.open();
         }
@@ -287,7 +529,7 @@ ApplicationWindow {
     component WindowControl: Button {
         id: control
         property string iconText: ""
-        property bool danger: false
+        property real iconRotation: 0
 
         implicitWidth: 32
         implicitHeight: 32
@@ -295,14 +537,17 @@ ApplicationWindow {
         hoverEnabled: true
 
         background: Rectangle {
-            radius: 7
-            color: control.danger && control.hovered ? Theme.danger : control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : "transparent"
+            radius: Theme.cornerRadius
+            border.width: control.visualFocus ? 2 : 0
+            border.color: Theme.text
+            color: control.down ? Theme.controlPressed : (control.hovered || control.checked) ? Theme.controlHover : "transparent"
         }
 
         contentItem: LucideIcon {
             icon: control.iconText
+            rotation: control.iconRotation
             size: Theme.iconSizeSmall
-            color: control.danger && control.hovered ? "white" : Theme.text
+            color: Theme.text
         }
     }
 
@@ -310,9 +555,6 @@ ApplicationWindow {
         id: appContainer
         anchors.fill: parent
         color: Theme.sidebarBg
-        radius: root.visibility === Window.Maximized ? 0 : root.windowRadius
-        border.color: root.visibility === Window.Maximized ? "transparent" : Theme.border
-        border.width: root.visibility === Window.Maximized ? 0 : 1
         clip: true
 
         Sidebar {
@@ -332,6 +574,7 @@ ApplicationWindow {
             onNavigateRequested: function (pageId, qmlFile, properties) {
                 root.navigateTo(pageId, qmlFile, properties);
             }
+            onDeletionRequested: (kind, name) => root.confirmDeletion(kind, name)
             onAddLocationRequested: root.openAddLocation()
             onAddSensorRequested: function (locationKey) {
                 root.openAddSensor(locationKey);
@@ -350,61 +593,115 @@ ApplicationWindow {
             anchors.top: parent.top
             anchors.left: appSidebar.right
             anchors.right: parent.right
-            height: root.compactUi ? 44 : 48
+            height: Theme.gridUnit * 2 + Theme.mediumSpacing
             color: Theme.sidebarBg
             z: 25
 
-            Text {
+            Label {
                 anchors.left: parent.left
-                anchors.leftMargin: 18
+                anchors.leftMargin: Theme.largeSpacing
+                anchors.right: universalSearch.left
+                anchors.rightMargin: Theme.mediumSpacing
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, universalSearch.x - topBar.x - x - 12)
                 text: root.activeTitle()
                 color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: 13
                 font.bold: true
                 elide: Text.ElideRight
 
                 DragHandler {
                     target: null
                     acceptedDevices: PointerDevice.Mouse
-                    onActiveChanged: if (active)
-                        root.startSystemMove()
+                    onActiveChanged: if (active) root.startSystemMove()
                 }
-
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
                     onDoubleTapped: root.toggleMaximized()
                 }
             }
-        }
 
-        UniversalSearch {
-            id: universalSearch
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.verticalCenter: topBar.verticalCenter
-            width: {
-                const center = parent.width / 2;
-                const titleWidth = root.compactUi ? 98 : 140;
-                const leftRoom = center - appSidebar.width - 18 - titleWidth - 12;
-                const rightRoom = windowControls.x - center - 12;
-                return Math.max(0, Math.min(440, 2 * leftRoom, 2 * rightRoom));
+            UniversalSearch {
+                id: universalSearch
+                objectName: "universalSearch"
+                anchors.verticalCenter: parent.verticalCenter
+                x: appContainer.width / 2 - topBar.x - width / 2
+                width: Math.max(0, Math.min(Theme.gridUnit * 24, 2 * Math.min(
+                    appContainer.width / 2 - topBar.x - Theme.largeSpacing,
+                    windowControls.x + topBar.x - appContainer.width / 2 - Theme.mediumSpacing)))
+                entries: root.searchEntries
+                onResultSelected: entry => root.navigateTo(entry.id, "pages/" + entry.file + ".qml", entry.properties)
             }
-            z: topBar.z + 1
-            entries: root.searchEntries
-            onResultSelected: entry => root.navigateTo(entry.id, "pages/" + entry.file + ".qml", entry.properties)
+
+            RowLayout {
+                id: windowControls
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.mediumSpacing
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.smallSpacing
+
+                StatusPill {
+                    text: root.daemonApi ? root.daemonApi.state : I18n.t("app.unavailable", "Unavailable")
+                    accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success
+                                 : root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
+                }
+
+                WindowControl {
+                    objectName: "notificationsButton"
+                    iconText: Icons.bell
+                    SequentialAnimation on iconRotation {
+                        id: notificationRing
+                        running: false
+                        NumberAnimation { from: 0; to: -20; duration: 90 }
+                        NumberAnimation { to: 20; duration: 160 }
+                        NumberAnimation { to: -12; duration: 130 }
+                        NumberAnimation { to: 0; duration: 100 }
+                    }
+                    checkable: true
+                    checked: root.notificationsOpen
+                    Accessible.name: I18n.t("notifications.title", "Notifications")
+                    ThemedToolTip {
+                        visible: parent.hovered || parent.activeFocus
+                        text: I18n.t("notifications.title", "Notifications")
+                    }
+                    onClicked: root.notificationsOpen = checked
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Theme.smallSpacing
+                        width: 7
+                        height: 7
+                        radius: width / 2
+                        color: Theme.accent
+                        visible: root.unreadNotifications > 0
+                    }
+                }
+                WindowControl {
+                    iconText: Icons.minimize
+                    Accessible.name: I18n.t("app.minimizeWindow", "Minimize")
+                    onClicked: root.showMinimized()
+                }
+                WindowControl {
+                    iconText: root.visibility === Window.Maximized ? Icons.maximizeOff : Icons.maximizeOn
+                    Accessible.name: root.visibility === Window.Maximized
+                        ? I18n.t("app.restoreWindow", "Restore") : I18n.t("app.maximizeWindow", "Maximize")
+                    onClicked: root.toggleMaximized()
+                }
+                WindowControl {
+                    iconText: Icons.cancel
+                    Accessible.name: I18n.t("common.close", "Close")
+                    onClicked: root.close()
+                }
+            }
         }
 
         Rectangle {
             anchors.top: topBar.bottom
             anchors.left: appSidebar.right
-            anchors.right: parent.right
+            anchors.right: notificationPanel.left
             anchors.bottom: parent.bottom
-            anchors.rightMargin: 8
+            anchors.rightMargin: Theme.mediumSpacing
             anchors.bottomMargin: 8
             color: Theme.surface
-            radius: root.visibility === Window.Maximized ? 0 : 12
+            radius: Theme.cornerRadius
             border.color: Theme.border
             border.width: 1
             clip: true
@@ -477,49 +774,100 @@ ApplicationWindow {
             }
         }
 
-        Row {
-            id: windowControls
-            anchors.verticalCenter: topBar.verticalCenter
+        Rectangle {
+            id: notificationPanel
+            objectName: "notificationPanel"
+            anchors.top: topBar.bottom
             anchors.right: parent.right
-            anchors.rightMargin: 8
-            z: 999
-            spacing: 6
+            anchors.bottom: parent.bottom
+            width: root.notificationsOpen ? Math.min(340, root.width * 0.34) : 0
+            visible: width > 0
+            enabled: root.notificationsOpen
+            color: Theme.sidebarBg
+            clip: true
 
-            StatusPill {
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.daemonApi ? root.daemonApi.state : I18n.t("app.unavailable", "Unavailable")
-                accentColor: root.daemonApi && root.daemonApi.mqttConnected ? Theme.success : root.daemonApi && root.daemonApi.running ? Theme.warning : Theme.mutedText
+            Behavior on width {
+                NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
             }
 
-            WindowControl {
-                iconText: Icons.bell
-                Accessible.name: I18n.t("notifications.title", "Notifications")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: notificationPanel.visible ? notificationPanel.close() : notificationPanel.open()
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 4
-                    width: 7
-                    height: 7
-                    radius: 4
-                    color: Theme.accent
-                    visible: root.unreadNotifications > 0
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: Theme.largeSpacing
+                spacing: 12
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: I18n.t("notifications.title", "Notifications")
+                        color: Theme.text
+                        font.pixelSize: 18
+                        font.bold: true
+                    }
+                    WindowControl {
+                        iconText: Icons.cancel
+                        Accessible.name: I18n.t("common.close", "Close")
+                        onClicked: root.notificationsOpen = false
+                    }
                 }
-            }
-            WindowControl {
-                iconText: Icons.minimize
-                onClicked: root.showMinimized()
-            }
-            WindowControl {
-                iconText: root.visibility === Window.Maximized ? Icons.maximizeOn : Icons.maximizeOff
-                onClicked: root.toggleMaximized()
-            }
-            WindowControl {
-                iconText: Icons.cancel
-                danger: true
-                onClicked: root.close()
+                NotificationText {
+                    Layout.fillWidth: true
+                    visible: root.exportInProgress
+                    heading: I18n.t("common.exportingTelemetry", "Exporting telemetry")
+                    detail: root.exportTarget + "\n" + root.exportStatus
+                }
+                NotificationText {
+                    Layout.fillWidth: true
+                    visible: !!root.appBackend && root.appBackend.legacyImportActive
+                    heading: I18n.t("notifications.importingSqlite", "Importing SQLite telemetry")
+                    detail: root.appBackend ? root.appBackend.legacyImportFilename + "\n" + root.appBackend.legacyImportStatus : ""
+                }
+                WinComboBox {
+                    Layout.fillWidth: true
+                    Accessible.name: I18n.t("notifications.filterTime", "Filter notifications by time")
+                    model: [
+                        I18n.t("notifications.allTime", "All time"),
+                        I18n.t("notifications.lastHour", "Last hour"),
+                        I18n.t("notifications.lastDay", "Last 24 hours"),
+                        I18n.t("notifications.lastWeek", "Last 7 days")
+                    ]
+                    onActivated: index => {
+                        root.notificationNow = Date.now();
+                        root.notificationPeriod = [0, 1, 24, 168][index];
+                    }
+                }
+                Text {
+                    visible: root.filteredNotifications.length === 0 && !root.exportInProgress
+                        && !(root.appBackend && root.appBackend.legacyImportActive)
+                    text: I18n.t("notifications.empty", "No notifications yet")
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.subText
+                }
+                ListView {
+                    id: notificationList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 8
+                    model: root.filteredNotifications
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Rectangle {
+                        width: notificationList.width - 10
+                        height: entryText.implicitHeight + 20
+                        radius: 8
+                        color: Theme.controlBg
+                        NotificationText {
+                            id: entryText
+                            x: 10
+                            y: 10
+                            width: parent.width - 20
+                            heading: modelData.heading
+                            detail: modelData.detail
+                            tone: modelData.tone
+                            stamp: Qt.formatDateTime(new Date(modelData.time), "dd MMM yyyy, HH:mm:ss")
+                        }
+                    }
+                }
             }
         }
     }
@@ -529,6 +877,7 @@ ApplicationWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: 6
+        enabled: root.visibility !== Window.Maximized
         z: 1000
         cursorShape: Qt.SizeHorCursor
         acceptedButtons: Qt.LeftButton
@@ -539,6 +888,7 @@ ApplicationWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: 6
+        enabled: root.visibility !== Window.Maximized
         z: 1000
         cursorShape: Qt.SizeHorCursor
         acceptedButtons: Qt.LeftButton
@@ -549,6 +899,7 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.top: parent.top
         height: 6
+        enabled: root.visibility !== Window.Maximized
         z: 1000
         cursorShape: Qt.SizeVerCursor
         acceptedButtons: Qt.LeftButton
@@ -559,6 +910,7 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 6
+        enabled: root.visibility !== Window.Maximized
         z: 1000
         cursorShape: Qt.SizeVerCursor
         acceptedButtons: Qt.LeftButton
@@ -569,6 +921,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 12
         height: 12
+        enabled: root.visibility !== Window.Maximized
         z: 1001
         cursorShape: Qt.SizeFDiagCursor
         acceptedButtons: Qt.LeftButton
@@ -579,6 +932,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 12
         height: 12
+        enabled: root.visibility !== Window.Maximized
         z: 1001
         cursorShape: Qt.SizeBDiagCursor
         acceptedButtons: Qt.LeftButton
@@ -589,6 +943,7 @@ ApplicationWindow {
         anchors.top: parent.top
         width: 12
         height: 12
+        enabled: root.visibility !== Window.Maximized
         z: 1001
         cursorShape: Qt.SizeBDiagCursor
         acceptedButtons: Qt.LeftButton
@@ -599,6 +954,7 @@ ApplicationWindow {
         anchors.top: parent.top
         width: 12
         height: 12
+        enabled: root.visibility !== Window.Maximized
         z: 1001
         cursorShape: Qt.SizeFDiagCursor
         acceptedButtons: Qt.LeftButton
@@ -648,7 +1004,7 @@ ApplicationWindow {
         z: 998
         width: 320
         height: toastContent.implicitHeight + 28
-        visible: !notificationPanel.visible && (root.latestNotification !== null || (root.exportInProgress && !root.exportToastDismissed))
+        visible: !root.notificationsOpen && (root.latestNotification !== null || (root.exportInProgress && !root.exportToastDismissed))
         color: Theme.dialog
         border.color: Theme.border
         radius: 10
@@ -673,110 +1029,6 @@ ApplicationWindow {
                     root.exportToastDismissed = true;
                 root.latestNotification = null;
                 toastTimer.stop();
-            }
-        }
-    }
-
-    Popup {
-        id: notificationPanel
-        z: 997
-        objectName: "notificationPanel"
-        parent: Overlay.overlay
-        x: parent.width - width - 16
-        y: 54
-        width: 360
-        height: Math.min(420, parent.height - y - 16)
-        padding: 16
-        focus: true
-        enter: Transition {
-            NumberAnimation {
-                property: "opacity"
-                from: 0
-                to: 1
-                duration: 170
-            }
-            NumberAnimation {
-                property: "scale"
-                from: 0.97
-                to: 1
-                duration: 170
-                easing.type: Easing.OutCubic
-            }
-        }
-        exit: Transition {
-            NumberAnimation {
-                property: "opacity"
-                from: 1
-                to: 0
-                duration: 120
-            }
-        }
-        onAboutToShow: root.unreadNotifications = 0
-        background: Rectangle {
-            color: Theme.dialog
-            radius: 10
-            border.color: Theme.border
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 12
-            RowLayout {
-                Layout.fillWidth: true
-                Text {
-                    Layout.fillWidth: true
-                    text: I18n.t("notifications.title", "Notifications")
-                    color: Theme.text
-                    font.pixelSize: 18
-                    font.bold: true
-                }
-                WindowControl {
-                    iconText: Icons.cancel
-                    Accessible.name: I18n.t("common.close", "Close")
-                    onClicked: notificationPanel.close()
-                }
-            }
-            NotificationText {
-                Layout.fillWidth: true
-                visible: root.exportInProgress
-                heading: I18n.t("common.exportingTelemetry", "Exporting telemetry")
-                detail: root.exportTarget + "\n" + root.exportStatus
-            }
-            NotificationText {
-                Layout.fillWidth: true
-                visible: !!root.appBackend && root.appBackend.legacyImportActive
-                heading: I18n.t("notifications.importingSqlite", "Importing SQLite telemetry")
-                detail: root.appBackend ? root.appBackend.legacyImportFilename + "\n" + root.appBackend.legacyImportStatus : ""
-            }
-            Text {
-                visible: notificationHistory.count === 0 && !root.exportInProgress
-                    && !(root.appBackend && root.appBackend.legacyImportActive)
-                text: I18n.t("notifications.empty", "No notifications yet")
-                color: Theme.subText
-            }
-            ListView {
-                id: notificationList
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                spacing: 8
-                model: notificationHistory
-                ScrollBar.vertical: ScrollBar {}
-                delegate: Rectangle {
-                    width: notificationList.width - 10
-                    height: entryText.implicitHeight + 20
-                    radius: 8
-                    color: Theme.controlBg
-                    NotificationText {
-                        id: entryText
-                        x: 10
-                        y: 10
-                        width: parent.width - 20
-                        heading: model.heading
-                        detail: model.detail
-                        tone: model.tone
-                        stamp: model.stamp
-                    }
-                }
             }
         }
     }

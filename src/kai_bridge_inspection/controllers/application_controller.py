@@ -30,12 +30,15 @@ def _windows_installer(release: dict[str, object]) -> tuple[str, str, int, str] 
     if not isinstance(tag, str):
         return None
     version = ".".join(map(str, _version_tuple(tag)))
-    name = f"KAI_Bridge_Inspection_v{version}_Windows_x64_Setup.exe"
+    suffix = f"_v{version}_Windows_x64_Setup.exe"
     assets = release.get("assets")
     if not isinstance(assets, list):
         return None
     for asset in assets:
-        if not isinstance(asset, dict) or asset.get("name") != name:
+        if not isinstance(asset, dict):
+            continue
+        name = asset.get("name")
+        if not isinstance(name, str) or name not in {"SEAM" + suffix, "KAI_Bridge_Inspection" + suffix}:
             continue
         url, size, digest = (asset.get(key) for key in ("browser_download_url", "size", "digest"))
         if (not isinstance(url, str) or type(size) is not int or not 0 < size < 2**31
@@ -61,7 +64,7 @@ class ApplicationController(QObject):
 
     @Property(str, constant=True)
     def applicationName(self) -> str:
-        return "KAI Bridge Inspection"
+        return "SEAM"
 
     @Property(str, constant=True)
     def version(self) -> str:

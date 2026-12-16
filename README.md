@@ -25,7 +25,7 @@ The desktop receives ongoing telemetry through WebSockets. The temporary MQTT sc
 ## Requirements
 
 - Python 3.12 or newer
-- PySide6 6.8 or newer, installed through the project
+- PySide6 6.9 or newer, installed through the project
 - A reachable InfluxDB 2.x instance and telemetry bucket
 - Node.js and Node-RED 3.x or newer
 - An MQTT broker reachable from the Node-RED runtime
@@ -42,7 +42,7 @@ Windows PowerShell:
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -e .
-python -m kai_bridge_inspection
+seam
 ```
 
 Linux/macOS:
@@ -51,7 +51,7 @@ Linux/macOS:
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e .
-python -m kai_bridge_inspection
+seam
 ```
 
 On first launch with an unconfigured profile, SEAM guides you through
@@ -67,7 +67,7 @@ stops the process started by this SEAM session.
 
 On Linux, the default local data folder is
 `~/.local/share/kai-bridge-inspection` (or `$XDG_DATA_HOME/kai-bridge-inspection`).
-On Windows it is `%LOCALAPPDATA%\KAI Bridge Inspection`. This folder holds
+On Windows it is `%LOCALAPPDATA%\KAI Bridge Inspection`. SEAM keeps these legacy directory names so upgrades reuse existing settings. This folder holds
 local settings. InfluxDB manages where its own telemetry files reside.
 
 **Settings → Setup and configuration** can import legacy SQLite telemetry
@@ -78,7 +78,7 @@ CSV and Excel export commands.
 
 For fast local browsing of an existing recording, select **Open SQLite
 archive…** in History. The selected file supplies the chart and its exports.
-Switch back with **Use InfluxDB**.
+Switch back with **Close archive**.
 
 ## Node-RED installation
 
@@ -121,7 +121,7 @@ for broker access and Node-RED authentication requirements.
 
 For manual routes, use the same case-sensitive `device_id` in the desktop and in Node-RED. Each path must be unique. The desktop trims leading and trailing slashes when storing paths and rejects an entire batch if the device or assigned metric does not match.
 
-On startup, settings database schema v4 adds profiles and metric-specific routes. Existing sensors keep their IDs and paths under the NemoSense profile. Settings schema v5 adds optional units to custom metric routes. Back up the database files before upgrading if you need to roll back to a build that only supports settings schema v3.
+On startup, settings database schema v4 adds profiles and metric-specific routes. Existing sensors keep their IDs and paths under the NemoSense profile. Settings schema v5 adds optional units to custom metric routes. Schema v6 saves the icon selected for each custom or auxiliary metric. Back up the database files before upgrading if you need to roll back to a build that only supports settings schema v3.
 
 See [Node-RED setup](nodered/README.md#configure-beandevice-and-custom-streams) for normalization and routing.
 
@@ -195,10 +195,10 @@ metric, add a Function output, a WebSocket listener, and a matching SEAM row.
 
 - Hover near a plotted point in a live or historical chart to see its series, value, and time.
 - Open **History** on a sensor to view stored numeric readings. Choose **1 hour** (the default), **24 hour**, **1 week**, **All data**, or **Custom**. Set a custom range with the local-time calendar and hour/minute controls, then click **Apply**. The end minute is included.
-- **Select** reloads stored readings for the dragged time interval. If a series exceeds 2,000 points, the dialog labels the sampled view and you can select a narrower interval. **Pan** moves within the loaded range and **Reset** restores the original overview. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. For motion metrics, **Full Y** shows ±8 g for acceleration or ±90° for inclination. **Auto Y** fits the visible readings.
-- Gray bands mark detected **Data loss** between readings or **No recorded data** at either end of the selected range. Hover for the local-time interval.
-- In **History**, **Export All Parameters** saves every stored reading for the sensor in the visible time range as **Split Excel workbooks (.zip)**, a single **Excel workbook (.xlsx)**, or **CSV**. For long, high-rate recordings, extract the ZIP and open its numbered workbooks individually. Each contains at most 200,000 readings. CSV is faster for large raw-data exports. Excel exports create one visible worksheet per metric, preserve exact UTC nanosecond timestamps as text, include a local-time column, and embed a native chart for numeric metrics. Charts are min/max-downsampled to keep workbooks responsive; the underlying worksheet retains every matching reading. Excel generation streams rows in constant-memory mode on the background export worker.
-- Open **Notifications** beside the window controls to see the latest 50 notices from this session. Sensor disconnect and reconnect notices track live telemetry activity. The first reading establishes a silent baseline.
+- **Select** reloads stored readings for the dragged time interval. If a series exceeds 2,000 points, the dialog labels the sampled view and you can select a narrower interval. **Pan** moves within the loaded range and **Reset** restores the original overview. Scroll vertically to zoom under the pointer or swipe horizontally on a touchpad to pan. For motion metrics, **Full Y** shows ±8 g for acceleration or ±90° for inclination. **Autoscale Y** fits the visible readings and starts off by default. History opens to acceleration for accelerometer and combo profiles, or inclination for inclinometer profiles.
+- Chart traces break across detected outages. Gray bands mark detected **Data loss** between readings or **No recorded data** at either end of the selected range. Hover for the local-time interval.
+- In **History**, **Export All Parameters** saves every stored reading for the sensor in the selected time range when using **Select**, or in the visible range otherwise, as **Split Excel workbooks (.zip)**, a single **Excel workbook (.xlsx)**, or **CSV**. For long, high-rate recordings, extract the ZIP and open its numbered workbooks individually. Each contains at most 200,000 readings. CSV is faster for large raw-data exports. Excel exports create one visible worksheet per metric, preserve exact UTC nanosecond timestamps as text, include a local-time column, and embed a native chart for numeric metrics. Charts are min/max-downsampled to keep workbooks responsive; the underlying worksheet retains every matching reading. Excel generation streams rows in constant-memory mode on the background export worker.
+- Open **Notifications** beside the window controls to see the latest 500 notices in the right sidebar. Notices, including local service starts and stops, are saved on this workstation. Filter by the last hour, day, or week. Sensor disconnect and reconnect notices track live telemetry activity. The first reading establishes a silent baseline.
 
 See [telemetry storage](docs/telemetry-storage.md) for sampling, export format, and history performance troubleshooting.
 
@@ -268,8 +268,7 @@ configured port and the executable from **Settings → Database Configuration**.
 **Connect** in the InfluxDB workspace starts the local server if needed and
 opens the workspace once it responds. **Connect to Node-RED** similarly opens
 the flow editor and resumes the desktop telemetry connection. **Disconnect**
-in either workspace stops its SEAM-launched process. Closing SEAM stops both
-SEAM-launched processes. Services already running independently and remote
+in either workspace stops its SEAM-launched process. When SEAM owns a running service, closing the window shows progress while it stops its local processes and finishes background work. Services already running independently and remote
 services continue running.
 
 For an existing server, enter its host and port in the Node-RED or InfluxDB

@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 import "../"
 
 ComboBox {
     id: control
+
+    property bool showValueIcon: false
 
     implicitHeight: 40
     leftPadding: 12
@@ -19,13 +22,23 @@ ComboBox {
         color: control.enabled ? Theme.subText : Theme.disabledText
     }
 
-    contentItem: Text {
-        text: control.displayText
-        color: control.enabled ? Theme.text : Theme.disabledText
-        font.family: Theme.fontFamily
-        font.pixelSize: 13
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: RowLayout {
+        spacing: Theme.mediumSpacing
+
+        LucideIcon {
+            visible: control.showValueIcon && control.currentValue !== undefined
+            icon: visible ? String(control.currentValue) : ""
+            color: control.enabled ? Theme.subText : Theme.disabledText
+        }
+        Text {
+            Layout.fillWidth: true
+            text: control.displayText
+            color: control.enabled ? Theme.text : Theme.disabledText
+            font.family: Theme.fontFamily
+            font.pixelSize: 13
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
     }
 
     background: Rectangle {
@@ -41,13 +54,23 @@ ComboBox {
         text: control.textAt(index)
         highlighted: control.highlightedIndex === index
 
-        contentItem: Text {
-            text: option.text
-            font.family: Theme.fontFamily
-            font.pixelSize: 13
-            color: option.highlighted ? Theme.accentText : Theme.text
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+        contentItem: RowLayout {
+            spacing: Theme.mediumSpacing
+
+            LucideIcon {
+                visible: control.showValueIcon
+                icon: visible ? String(control.valueAt(option.index)) : ""
+                color: option.highlighted ? Theme.accentText : Theme.subText
+            }
+            Text {
+                Layout.fillWidth: true
+                text: option.text
+                font.family: Theme.fontFamily
+                font.pixelSize: 13
+                color: option.highlighted ? Theme.accentText : Theme.text
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
         }
 
         background: Rectangle {

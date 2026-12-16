@@ -17,6 +17,7 @@ ColumnLayout {
         ? appBackend.beanAirRoutePath(deviceId) : ""
     readonly property bool provisionRoute: !!managedPath && automaticRequested
     onDeviceIdChanged: automaticRequested = deviceId.trim() !== originalDeviceId.trim()
+    property bool separateMetrics: false
     property bool familyEditable: true
     readonly property bool beanDevice: family.currentIndex === 1
     readonly property string acquisition: beanDevice ? acquisitionMode.currentValue : ""
@@ -43,6 +44,20 @@ ColumnLayout {
             .concat(known.map(metric => ({label: metric, value: metric})));
     }
 
+    readonly property var iconOptions: [
+        {label: I18n.t("sensorStreams.iconDefault", "Chart (default)"), value: Icons.chart},
+        {label: I18n.t("sensor.temperature", "Temperature"), value: Icons.temp},
+        {label: I18n.t("sensor.battery", "Battery"), value: Icons.battery},
+        {label: I18n.t("sensor.signal", "Signal"), value: Icons.signal},
+        {label: I18n.t("sensor.sampleRate", "Sample rate"), value: Icons.sampleRate},
+        {label: I18n.t("sensor.accelerometer", "Accelerometer"), value: Icons.axis3d},
+        {label: I18n.t("sensor.inclinometer", "Inclinometer"), value: Icons.angle},
+        {label: I18n.t("sensor.gnss", "Location"), value: Icons.location},
+        {label: I18n.t("sensor.deviceLink", "Device link"), value: Icons.connection},
+        {label: I18n.t("sensor.charger", "Power"), value: Icons.plug},
+        {label: I18n.t("common.warning", "Warning"), value: Icons.warning}
+    ]
+
     function presetFor(metric) {
         return metricOptions.some(option => option.value === metric) ? metric : "";
     }
@@ -66,6 +81,7 @@ ColumnLayout {
                         metric: row.metric,
                         preset: row.preset,
                         unit: row.unit,
+                        metricIcon: row.metricIcon,
                         path: row.path,
                         edited: row.edited,
                         auxiliary: true
@@ -87,6 +103,7 @@ ColumnLayout {
                     metric: stream.metric,
                     preset: form.presetFor(stream.metric),
                     unit: stream.unit || "",
+                    metricIcon: stream.icon || "",
                     path: stream.path,
                     edited: true,
                     auxiliary: isAuxiliary
@@ -105,6 +122,7 @@ ColumnLayout {
                     metric: metric,
                     preset: "",
                     unit: "",
+                    metricIcon: "",
                     path: "",
                     edited: false,
                     auxiliary: false
@@ -119,6 +137,7 @@ ColumnLayout {
             streams.push({
                 metric: editor.metricValue,
                 unit: editor.metricEditable ? editor.unit.trim() : "",
+                icon: editor.metricEditable ? editor.metricIcon : "",
                 path: managedRoute && !editor.auxiliary ? managedRoute : editor.pathValue
             });
         }
@@ -237,6 +256,7 @@ ColumnLayout {
             required property string metric
             required property string preset
             required property string unit
+            required property string metricIcon
             required property string path
             required property bool edited
             required property bool auxiliary
@@ -252,6 +272,15 @@ ColumnLayout {
                 })
             readonly property string pathValue: pathField.text.trim()
             Layout.fillWidth: true
+
+            Rectangle {
+                visible: form.separateMetrics && editor.index > 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                Layout.topMargin: Theme.mediumSpacing
+                Layout.bottomMargin: Theme.smallSpacing
+                color: Theme.border
+            }
 
             FieldLabel {
                 visible: editor.auxiliary && editor.index === form.motionStreamCount
@@ -296,6 +325,19 @@ ColumnLayout {
                 onTextEdited: rows.setProperty(editor.index, "metric", text)
             }
 
+            WinComboBox {
+                objectName: "metricIconPicker"
+                visible: editor.metricEditable
+                Layout.fillWidth: true
+                Accessible.name: I18n.t("sensorStreams.metricIcon", "Metric icon")
+                textRole: "label"
+                valueRole: "value"
+                showValueIcon: true
+                model: form.iconOptions
+                currentIndex: Math.max(0, form.iconOptions.findIndex(option => option.value === editor.metricIcon))
+                onActivated: rows.setProperty(editor.index, "metricIcon", currentIndex === 0 ? "" : currentValue)
+            }
+
             GridLayout {
                 Layout.fillWidth: true
                 columns: 3
@@ -330,6 +372,7 @@ ColumnLayout {
                 WinButton {
                     visible: editor.auxiliary || (form.custom && rows.count > 1)
                     iconName: Icons.trash
+                    isDanger: true
                     text: I18n.t("common.delete", "Delete")
                     Accessible.name: editor.metricValue ? text + " " + editor.metricValue : text
                     onClicked: {
@@ -351,6 +394,7 @@ ColumnLayout {
                 metric: "",
                 preset: "",
                 unit: "",
+                metricIcon: "",
                 path: "",
                 edited: false,
                 auxiliary: form.beanDevice

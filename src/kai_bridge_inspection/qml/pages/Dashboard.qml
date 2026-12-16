@@ -5,6 +5,7 @@ import QtLocation
 import QtPositioning
 
 import ".."
+import "../common"
 import "../components"
 
 Page {
@@ -14,7 +15,8 @@ Page {
     property var daemonApi: typeof daemonController !== "undefined" ? daemonController : null
     property var locations: []
     property var filteredLocations: []
-    property bool mapView: false
+    property string viewMode: "grid"
+    readonly property bool mapView: viewMode === "map"
     property int totalSensors: 0
     property int cardColumns: width >= 1180 ? 3 : (width >= 760 ? 2 : 1)
     property int metricColumns: width >= 1050 ? 4 : (width >= 650 ? 2 : 1)
@@ -74,15 +76,6 @@ Page {
     function addSensor(locationKey) {
         if (typeof root !== "undefined" && root.openAddSensor)
             root.openAddSensor(locationKey);
-    }
-
-    function deleteLocation(locationKey) {
-        if (appBackend) {
-            appBackend.deleteLocation(locationKey);
-            loadLocations();
-            if (typeof root !== "undefined" && root.refreshSidebar)
-                root.refreshSidebar();
-        }
     }
 
     Timer {
@@ -145,7 +138,7 @@ Page {
 
         background: Rectangle {
             radius: 9
-            color: !control.enabled ? Theme.controlDisabled : control.accent ? (control.down ? Theme.accentPressed : (control.hovered ? Theme.accentHover : Theme.accent)) : control.danger ? (control.hovered ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : "transparent") : control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : Theme.controlBg)
+            color: !control.enabled ? Theme.controlDisabled : control.accent ? (control.down ? Theme.accentPressed : (control.hovered ? Theme.accentHover : Theme.accent)) : control.danger ? (control.down ? Theme.destructivePressed : control.hovered ? Theme.destructiveHover : Theme.destructiveFill) : control.down ? Theme.controlPressed : (control.hovered ? Theme.controlHover : Theme.controlBg)
             border.color: control.accent ? "transparent" : (control.danger ? Theme.danger : Theme.border)
             border.width: control.accent ? 0 : 1
         }
@@ -161,13 +154,13 @@ Page {
                     visible: control.iconText.length > 0
                     icon: control.iconText
                     size: Theme.iconSizeSmall
-                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? Theme.danger : Theme.text
+                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? "white" : Theme.text
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
                     visible: control.text.length > 0
                     text: control.text
-                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? Theme.danger : Theme.text
+                    color: !control.enabled ? Theme.disabledText : control.accent ? Theme.accentText : control.danger ? "white" : Theme.text
                     font.family: Theme.fontFamily
                     font.pixelSize: 12
                     font.bold: control.accent
@@ -180,10 +173,12 @@ Page {
     component LocationCard: Rectangle {
         id: card
         required property var location
+        readonly property bool listMode: page.viewMode === "list"
+        readonly property bool compactActions: listMode && width < 720
 
         Layout.fillWidth: true
         Layout.minimumWidth: 280
-        Layout.preferredHeight: 238
+        Layout.preferredHeight: listMode ? Math.max(86, locationContent.implicitHeight + 32) : 238
         radius: 12
         color: Theme.card
         border.color: cardHover.containsMouse ? Theme.accent : Theme.border
@@ -202,18 +197,25 @@ Page {
             acceptedButtons: Qt.NoButton
         }
 
-        ColumnLayout {
+        GridLayout {
+            id: locationContent
             anchors.fill: parent
             anchors.margins: 16
-            spacing: 12
+            columns: card.listMode ? 2 : 1
+            columnSpacing: 12
+            rowSpacing: card.listMode ? 6 : 12
 
             RowLayout {
+                Layout.row: 0
+                Layout.column: 0
                 Layout.fillWidth: true
                 spacing: 11
 
-                ColumnLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: 2
+                    columns: card.listMode ? 2 : 1
+                    columnSpacing: 10
+                    rowSpacing: 2
                     Text {
                         text: card.location.name
                         color: Theme.text
@@ -222,10 +224,11 @@ Page {
                         font.bold: true
                         elide: Text.ElideRight
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                     }
 
                     RowLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: !card.listMode
                         spacing: 8
                         LucideIcon {
                             icon: Icons.mapPin
@@ -247,7 +250,7 @@ Page {
                             elide: Text.ElideRight
                         }
                         Text {
-                            text: card.location.sensors.length + (card.location.sensors.length === 1 ? " configured sensor" : " configured sensors")
+                            text: card.location.sensors.length + (card.location.sensors.length === 1 ? (card.listMode ? " sensor" : " configured sensor") : (card.listMode ? " sensors" : " configured sensors"))
                             color: Theme.subText
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
@@ -257,61 +260,77 @@ Page {
             }
 
             Rectangle {
+                Layout.row: 1
+                visible: !card.listMode
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
                 color: Theme.border
             }
 
             Text {
+                Layout.row: card.listMode ? 1 : 2
+                Layout.column: 0
+                Layout.columnSpan: card.listMode ? 2 : 1
+                visible: text.length > 0
                 text: card.location.description
                 color: Theme.subText
                 font.family: Theme.fontFamily
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
-                maximumLineCount: 3
+                maximumLineCount: page.viewMode === "list" ? 1 : 3
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
 
             Item {
+                Layout.row: 3
+                visible: !card.listMode
                 Layout.fillHeight: true
             }
 
             RowLayout {
-                Layout.fillWidth: true
+                Layout.row: card.listMode ? 0 : 4
+                Layout.column: card.listMode ? 1 : 0
+                Layout.fillWidth: !card.listMode
+                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                 spacing: 8
 
                 ActionButton {
-                    text: I18n.t("common.open", "Open")
+                    text: card.compactActions ? "" : I18n.t("common.open", "Open")
+                    Accessible.name: I18n.t("common.open", "Open")
                     iconText: Icons.chevronRight
                     accent: true
-                    Layout.preferredWidth: 96
+                    Layout.preferredWidth: card.compactActions ? 38 : 96
                     onClicked: page.openLocation(card.location.key)
                 }
                 ActionButton {
-                    text: I18n.t("nav.addSensor", "Add sensor")
+                    text: card.compactActions ? "" : I18n.t("nav.addSensor", "Add sensor")
+                    Accessible.name: I18n.t("nav.addSensor", "Add sensor")
                     iconText: Icons.add
-                    Layout.preferredWidth: 112
+                    Layout.preferredWidth: card.compactActions ? 38 : 112
                     onClicked: page.addSensor(card.location.key)
                 }
                 Item {
+                    visible: !card.listMode
                     Layout.fillWidth: true
                 }
                 ActionButton {
-                    text: ""
+                    text: "Delete"
                     iconText: Icons.trash
                     danger: true
                     Accessible.name: I18n.t("nav.deleteLocation", "Delete location")
-                    Layout.preferredWidth: 38
-                    onClicked: page.deleteLocation(card.location.key)
-                    ToolTip.visible: hovered
-                    ToolTip.text: I18n.t("nav.deleteLocation", "Delete location")
+                    Layout.preferredWidth: card.compactActions ? 38 : 96
+                    onClicked: root.confirmDeletion("location", card.location.key)
+                    ThemedToolTip {
+                        visible: parent.hovered
+                        text: I18n.t("nav.deleteLocation", "Delete location")
+                    }
                 }
             }
         }
     }
 
-    ScrollView {
+    FadingScrollView {
         id: scroller
         anchors.fill: parent
         clip: true
@@ -355,27 +374,32 @@ Page {
 
                 MetricTile {
                     label: "Structure locations"
+                    artwork: Qt.resolvedUrl("../assets/structure-bridge.jpg")
                     value: String(page.locations.length)
                     iconText: Icons.location
                     accentColor: Theme.accent
                 }
                 MetricTile {
                     label: "Registered sensors"
+                    artwork: Qt.resolvedUrl("../assets/sensors/nemosense.jpg")
                     value: String(page.totalSensors)
                     iconText: Icons.sensor
                     accentColor: Theme.info
                 }
                 MetricTile {
                     label: "Node-RED"
+                    artwork: Qt.resolvedUrl("../assets/node-red.png")
                     openLabel: I18n.t("nodeRed.title", "Node-RED workspace")
                     onOpenRequested: if (typeof root !== "undefined") root.navigateTo("nodered", "pages/NodeRed.qml", {})
                     value: page.daemonApi ? page.daemonApi.state : "Unavailable"
                     iconText: Icons.sync
+                    spinning: !!page.daemonApi && page.daemonApi.nodeRedConnecting
                     accentColor: page.daemonApi && page.daemonApi.running ? Theme.success : Theme.warning
                 }
                 MetricTile {
                     readonly property string connection: page.appBackend ? page.appBackend.influxConnectionStatus : "unconfigured"
                     label: I18n.t("influx.statusTitle", "InfluxDB connection")
+                    artwork: Qt.resolvedUrl("../assets/influxdb.png")
                     value: {
                         switch (connection) {
                         case "connected": return I18n.t("common.connected", "Connected");
@@ -384,7 +408,8 @@ Page {
                         default: return I18n.t("influx.notConfigured", "Not configured");
                         }
                     }
-                    iconText: Icons.database
+                    iconText: connection === "checking" ? Icons.sync : Icons.database
+                    spinning: connection === "checking"
                     accentColor: connection === "connected" ? Theme.success
                         : connection === "unreachable" ? Theme.danger : Theme.mutedText
                     openLabel: I18n.t("influx.webTitle", "InfluxDB workspace")
@@ -407,7 +432,7 @@ Page {
                     rowSpacing: 8
 
                     Rectangle {
-                        Layout.preferredWidth: page.width < 650 ? -1 : 200
+                        Layout.preferredWidth: page.width < 650 ? -1 : 278
                         Layout.fillWidth: page.width < 650
                         Layout.preferredHeight: 40
                         radius: 10
@@ -423,21 +448,35 @@ Page {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 padding: 0
-                                onClicked: page.mapView = false
+                                onClicked: page.viewMode = "grid"
                                 background: Rectangle {
                                     radius: 7
-                                    color: !page.mapView ? Theme.accent : "transparent"
+                                    color: page.viewMode === "grid" ? Theme.accent : "transparent"
                                 }
                                 iconName: Icons.dashboard
                                 text: "Grid"
-                                isAccent: !page.mapView
+                                isAccent: page.viewMode === "grid"
                             }
 
                             WinButton {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 padding: 0
-                                onClicked: page.mapView = true
+                                onClicked: page.viewMode = "list"
+                                background: Rectangle {
+                                    radius: 7
+                                    color: page.viewMode === "list" ? Theme.accent : "transparent"
+                                }
+                                iconName: "list"
+                                text: I18n.t("locations.list", "List")
+                                isAccent: page.viewMode === "list"
+                            }
+
+                            WinButton {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                padding: 0
+                                onClicked: page.viewMode = "map"
                                 background: Rectangle {
                                     radius: 7
                                     color: page.mapView ? Theme.accent : "transparent"
@@ -454,7 +493,7 @@ Page {
                         Layout.fillWidth: true
                     }
 
-                    TextField {
+                    WinTextField {
                         id: searchField
                         Layout.fillWidth: page.width < 650
                         Layout.preferredWidth: page.width >= 650 ? Math.min(330, page.width * 0.32) : -1
@@ -523,7 +562,7 @@ Page {
             GridLayout {
                 visible: !page.mapView && page.filteredLocations.length > 0
                 Layout.fillWidth: true
-                columns: page.cardColumns
+                columns: page.viewMode === "list" ? 1 : page.cardColumns
                 columnSpacing: 16
                 rowSpacing: 16
 
@@ -726,9 +765,11 @@ Page {
                                 size: Theme.iconSizeSmall
                                 color: Theme.text
                             }
-                            ToolTip.visible: hovered
-                            ToolTip.text: modelData.tip
-                            ToolTip.delay: 300
+                            ThemedToolTip {
+                                visible: parent.hovered
+                                text: modelData.tip
+                                delay: 300
+                            }
                             onClicked: {
                                 if (modelData.action === "in")
                                     locationMap.zoomLevel = Math.min(locationMap.maximumZoomLevel, locationMap.zoomLevel + 1);

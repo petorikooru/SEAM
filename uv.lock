@@ -133,7 +133,7 @@ wheels = [
 ]
 
 [[package]]
-name = "kai-bridge-inspection"
+name = "seam"
 version = "5.2.0"
 source = { editable = "." }
 dependencies = [
@@ -164,7 +164,7 @@ requires-dist = [
     { name = "protobuf", marker = "extra == 'dev'", specifier = ">=3.20,<7" },
     { name = "protobuf", marker = "extra == 'legacy-mqtt'", specifier = ">=3.20,<7" },
     { name = "pyinstaller", marker = "extra == 'packaging'", specifier = ">=6.10,<7" },
-    { name = "pyside6", specifier = ">=6.8,<7" },
+    { name = "pyside6", specifier = ">=6.9,<7" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<10" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6,<8" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1" },

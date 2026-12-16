@@ -177,8 +177,10 @@ Popup {
                 Layout.preferredHeight: 38
                 enabled: !dialog.routeRequest
                 onClicked: dialog.close()
-                ToolTip.visible: hovered
-                ToolTip.text: I18n.t("common.close", "Close")
+                ThemedToolTip {
+                    visible: parent.hovered
+                    text: I18n.t("common.close", "Close")
+                }
             }
         }
 

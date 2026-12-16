@@ -21,7 +21,7 @@ from kai_bridge_inspection.settings.repository import (
 _FORMAT = "seam.desktop-configuration.v1"
 _MAX_BYTES = 4 * 1024 * 1024
 _PREFERENCES = {
-    "theme": {"dark", "light"},
+    "theme": {"system", "dark", "light"},
     "language": {"en", "id"},
     "debug_print": {"true", "false"},
     "data_gathering": {"true", "false"},
@@ -69,6 +69,7 @@ def export_configuration(
             **{key: getattr(sensor, key) for key in _PORTABLE_SENSOR_FIELDS},
             "routes": settings.get_sensor_streams(sensor),
             "units": settings.get_sensor_metric_units(sensor.name),
+            "icons": settings.get_sensor_metric_icons(sensor.name),
         })
     data = {
         "format": _FORMAT, "preferences": preferences,
@@ -154,10 +155,11 @@ def import_configuration(settings: SettingsRepository, source: Path) -> None:
                 _coordinate(row["longitude"], 180), profile=profile,
             )
             units = {key: value for key, value in _text_mapping(row["units"]).items() if value}
-            sensors.append((sensor, _text_mapping(row["routes"]), units))
+            icons = {key: value for key, value in _text_mapping(row["icons"]).items() if value} if "icons" in row else None
+            sensors.append((sensor, _text_mapping(row["routes"]), units, icons))
         if len({record.name for record in locations}) != len(locations):
             raise ConfigurationError("Configuration contains duplicate location names.")
-        if len({sensor.name for sensor, _, _ in sensors}) != len(sensors):
+        if len({sensor.name for sensor, _, _, _ in sensors}) != len(sensors):
             raise ConfigurationError("Configuration contains duplicate sensor names.")
         settings.import_configuration(preferences, locations, sensors)
     except (KeyError, TypeError, ValueError, sqlite3.IntegrityError):

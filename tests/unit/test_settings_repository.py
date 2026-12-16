@@ -11,7 +11,7 @@ from kai_bridge_inspection.settings.repository import SettingsRepository
 
 def test_migration_and_catalog_round_trip(tmp_path: Path) -> None:
     repository = SettingsRepository(tmp_path / "settings.db")
-    assert repository.get_setting("theme") == "dark"
+    assert repository.get_setting("theme") == "system"
 
     broker_id = repository.add_broker(
         "Local", "127.0.0.1", 1883, username="operator", password_env="MQTT_PASSWORD"
@@ -220,14 +220,19 @@ def test_custom_metric_units_migrate_and_survive_metadata_edits(tmp_path: Path) 
     settings.save_sensor(sensor, profile="custom", routes=routes)
     with sqlite3.connect(path) as connection:
         connection.execute("ALTER TABLE sensor_metric_endpoints DROP COLUMN unit")
+        connection.execute("ALTER TABLE sensor_metric_endpoints DROP COLUMN icon")
         connection.execute("PRAGMA user_version = 4")
     settings = SettingsRepository(path)
     assert settings.get_sensor_metric_units("Custom") == {}
-    settings.save_sensor(sensor, profile="custom", routes=routes, units={"force": "kN"})
+    assert settings.get_sensor_metric_icons("Custom") == {}
+    settings.save_sensor(sensor, profile="custom", routes=routes, units={"force": "kN"}, icons={"force": "gauge"})
     settings.save_sensor(replace(sensor, name="Renamed"), old_name="Custom")
     assert settings.get_sensor_metric_units("Renamed") == {"force": "kN"}
+    assert settings.get_sensor_metric_icons("Renamed") == {"force": "gauge"}
     assert settings.list_node_red_metric_units() == {"bridge/force": "kN"}
     current = settings.get_sensor("Renamed")
     assert current is not None
     settings.save_sensor(current, routes=routes, units={"force": ""})
     assert settings.list_node_red_metric_units() == {}
+    reopened = SettingsRepository(path)
+    assert reopened.get_sensor_metric_icons("Renamed") == {"force": "gauge"}

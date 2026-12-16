@@ -98,9 +98,11 @@ WinTextField {
     }
 
     HoverHandler { id: fieldHover }
-    ToolTip.visible: fieldHover.hovered && !menu.visible
-    ToolTip.delay: 400
-    ToolTip.text: prefixHelp
+    ThemedToolTip {
+        visible: fieldHover.hovered && !menu.visible
+        delay: 400
+        text: prefixHelp
+    }
 
     Popup {
         id: menu

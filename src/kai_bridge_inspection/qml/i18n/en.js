@@ -2,6 +2,7 @@
 
 var strings = {
   "locations": {
+    "list": "List",
     "mapCountOne": "%1 Location Group",
     "mapCountMany": "%1 Location Groups"
   },
@@ -12,8 +13,21 @@ var strings = {
     "page": "Page",
     "location": "Location group"
   },
+  "textEditing": {
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All"
+  },
   "app": {
-    "title": "KAI Bridge Inspection",
+    "minimizeWindow": "Minimize",
+    "maximizeWindow": "Maximize",
+    "restoreWindow": "Restore",
+    "title": "SEAM",
+    "closing": "Closing SEAM",
+    "stoppingServices": "Stopping local services (%1) and finishing background work.",
     "bridgeOperations": "Bridge Operations",
     "locationOverview": "Location Overview",
     "sensorTelemetry": "Sensor Telemetry",
@@ -111,6 +125,7 @@ var strings = {
     "influxConfigured": "Telemetry storage: InfluxDB 2.x. The folder below contains local application settings.",
     "influxUnconfigured": "Configure InfluxDB to enable telemetry storage. The folder below contains local application settings.",
     "title": "Settings",
+    "systemTheme": "Follow system",
     "appearance": "Appearance",
     "appearanceHelp": "Select your preferred color scheme for the application.",
     "dark": "Dark Mode",
@@ -127,7 +142,7 @@ var strings = {
     "exportHelp": "Export saved sensor telemetry to a standard CSV file.",
     "timeRange": "TIME RANGE",
     "exportToCsv": "Export to CSV",
-    "about": "About KAI Bridge Inspection",
+    "about": "About SEAM",
     "dataOptions": "Data Gathering & Options",
     "dataOptionsHelp": "Manage background telemetry collection and developer logging.",
     "backgroundCollection": "Enable Background Data Collection",
@@ -243,7 +258,8 @@ var strings = {
     "archiveSource": "SQLite archive",
     "influxSource": "InfluxDB",
     "openArchive": "Open SQLite archive…",
-    "useInflux": "Use InfluxDB"
+    "useInflux": "Use InfluxDB",
+    "closeArchive": "Close archive"
   },
   "influx": {
     "webCredentials": "Credentials",
@@ -420,9 +436,22 @@ var strings = {
     "acquisition": "Acquisition mode",
     "periodic": "Periodic (Low Duty Cycle)",
     "streaming": "Streaming",
-    "shared": "Shared channel stream"
+    "shared": "Shared channel stream",
+    "metricIcon": "Metric icon",
+    "iconDefault": "Chart (default)"
   },
   "sensorPicker": {
     "title": "Choose a sensor"
+  },
+  "notifications": {
+    "influxStarted": "InfluxDB started",
+    "influxStopped": "InfluxDB stopped",
+    "nodeRedStarted": "Node-RED started",
+    "nodeRedStopped": "Node-RED stopped",
+    "filterTime": "Filter notifications by time",
+    "allTime": "All time",
+    "lastHour": "Last hour",
+    "lastDay": "Last 24 hours",
+    "lastWeek": "Last 7 days"
   }
 };

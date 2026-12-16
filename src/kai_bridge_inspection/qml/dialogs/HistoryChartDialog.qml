@@ -9,6 +9,7 @@ import "../common"
 
 Popup {
     id: dialog
+    objectName: "historyChartDialog"
     width: parent ? Math.min(1080, Math.max(parent.width - 48, 420)) : 1080
     height: parent ? Math.min(760, Math.max(parent.height - 48, 420)) : 760
     modal: true
@@ -32,19 +33,21 @@ Popup {
     property bool chartReady: false
     property var fullView: null
     property var plottedSeries: []
+    property var historyLines: []
     property var lossBands: []
     property real yLimit: 0
-    property bool autoScaleY: true
+    property bool autoScaleY: false
     property bool statusError: false
 
     property var overviewResults: null
-    property bool selectedRange: false
+    property var selectionBounds: null
+    readonly property bool selectedRange: selectionBounds !== null
     property var exportRange: null
     property double clockOffsetMs: 0
 
     function selectRange(start, end) {
         exportRange = null;
-        selectedRange = true;
+        selectionBounds = {start: start, end: end};
         chartReady = false;
         statusError = false;
         statusText.text = "Loading stored readings…";
@@ -82,7 +85,7 @@ Popup {
 
     function resetView() {
         if (selectedRange && overviewResults) {
-            selectedRange = false;
+            selectionBounds = null;
             statusError = false;
             displayHistory(overviewResults);
             return;
@@ -172,7 +175,7 @@ Popup {
         panMode = true;
         exportRange = null;
         overviewResults = null;
-        selectedRange = false;
+        selectionBounds = null;
     }
 
     Component.onCompleted: presetMetricCount = metricModel.count
@@ -216,7 +219,14 @@ Popup {
     function openHistory(name) {
         sensorName = name;
         dialogTitle = "Historical Telemetry";
-        metricCombo.currentIndex = loadSensorMetrics(name) ? presetMetricCount : 3;
+        const hasCustomMetrics = loadSensorMetrics(name);
+        const sensor = appBackend ? appBackend.getSensorData(name, false) : {};
+        const metrics = sensor.profile_metrics || [];
+        const defaults = sensor.profile === "nemosense" || metrics.includes("ACC/X") ? "ACC/X,ACC/Y,ACC/Z"
+                       : metrics.includes("ACC/PITCH") ? "ACC/PITCH,ACC/ROLL" : "";
+        metricCombo.currentIndex = hasCustomMetrics ? presetMetricCount : 3;
+        if (defaults)
+            chooseMotionMetric(defaults);
         useRecentRange();
         rangeCombo.currentIndex = usingArchive ? 3 : 0;
         open();
@@ -227,16 +237,20 @@ Popup {
         sensorName = name;
         dialogTitle = I18n.t("sensor.motionHistory", "Motion history");
         loadSensorMetrics(name);
-        for (let i = 0; i < presetMetricCount; ++i) {
-            if (metricModel.get(i).metrics === metrics) {
-                metricCombo.currentIndex = i;
-                break;
-            }
-        }
+        chooseMotionMetric(metrics);
         useRecentRange();
         rangeCombo.currentIndex = usingArchive ? 3 : 0;
         open();
         queueRefresh();
+    }
+
+    function chooseMotionMetric(metrics) {
+        for (let i = 0; i < presetMetricCount; ++i) {
+            if (metricModel.get(i).metrics === metrics) {
+                metricCombo.currentIndex = i;
+                return;
+            }
+        }
     }
 
     function metricLabel(metric) {
@@ -400,13 +414,11 @@ Popup {
             return;
         }
 
-        selectedRange = false;
+        selectionBounds = null;
         exportRange = null;
         overviewResults = null;
         chartReady = false;
-        lineA.clear();
-        lineB.clear();
-        lineC.clear();
+        historyLines = [];
 
         if (typeof backend === "undefined" || !sensorName) {
             statusError = true;
@@ -447,6 +459,7 @@ Popup {
         let rangeStart = null;
         let rangeEnd = null;
         const loadedSeries = [];
+        const lines = [];
         const gaps = [];
         let emptyHint = "";
         let sampled = false;
@@ -463,7 +476,12 @@ Popup {
                 continue;
             }
 
-            backend.setHistoryPoints(series[i], meta.points);
+            const points = meta.points;
+            lines.push({
+                visible: true, count: points.length, name: series[i].name, color: series[i].color,
+                at: index => ({x: points[index][0], y: points[index][1]}),
+                points, gaps: meta.gaps || []
+            });
             totalCount += meta.count;
             sampled = sampled || meta.sampled === true;
             xMin = Math.min(xMin, meta.minX);
@@ -475,10 +493,11 @@ Popup {
                 gaps.push(gap);
         }
 
+        historyLines = lines;
         emptyState.visible = totalCount === 0;
         if (totalCount === 0) {
             if (rangeStart !== null && rangeEnd !== null)
-                exportRange = {
+                exportRange = selectionBounds || {
                     start: rangeStart,
                     end: rangeEnd
                 };
@@ -488,7 +507,7 @@ Popup {
             return;
         }
 
-        exportRange = {
+        exportRange = selectionBounds || {
             start: rangeStart ?? Math.floor(xMin),
             end: rangeEnd ?? Math.floor(xMax)
         };
@@ -618,34 +637,13 @@ Popup {
         anchors.margins: 24
         spacing: 12
 
-        RowLayout {
+        Label {
             Layout.fillWidth: true
-
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideMiddle
-                color: Theme.subText
-                text: dialog.usingArchive
-                    ? I18n.t("history.archiveSource", "SQLite archive") + " · " + dialog.appBackend.historyArchiveName
-                    : I18n.t("history.influxSource", "InfluxDB")
-            }
-
-            WinButton {
-                text: I18n.t("history.openArchive", "Open SQLite archive…")
-                iconName: Icons.folder
-                enabled: !!dialog.appBackend
-                onClicked: {
-                    const file = dialog.appBackend.chooseTelemetryPath(
-                        I18n.t("history.chooseArchive", "Choose a SQLite telemetry archive"), false);
-                    if (file)
-                        dialog.appBackend.setHistoryArchive(file);
-                }
-            }
-            WinButton {
-                visible: dialog.usingArchive
-                text: I18n.t("history.useInflux", "Use InfluxDB")
-                onClicked: dialog.appBackend.setHistoryArchive("")
-            }
+            visible: dialog.usingArchive
+            elide: Text.ElideMiddle
+            color: Theme.subText
+            text: dialog.usingArchive
+                ? I18n.t("history.archiveSource", "SQLite archive") + " · " + dialog.appBackend.historyArchiveName : ""
         }
 
         RowLayout {
@@ -676,6 +674,7 @@ Popup {
 
             WinComboBox {
                 id: metricCombo
+            objectName: "historyMetricCombo"
                 textRole: "label"
                 model: metricModel
                 Layout.preferredWidth: 210
@@ -774,6 +773,22 @@ Popup {
                 text: dialog.panMode ? "Drag to pan" : "Drag a box to zoom"
             }
             WinButton {
+                visible: dialog.usingArchive
+                text: I18n.t("history.closeArchive", "Close archive")
+                onClicked: dialog.appBackend.setHistoryArchive("")
+            }
+            WinButton {
+                text: I18n.t("history.openArchive", "Open SQLite archive…")
+                iconName: Icons.folder
+                enabled: !!dialog.appBackend
+                onClicked: {
+                    const file = dialog.appBackend.chooseTelemetryPath(
+                        I18n.t("history.chooseArchive", "Choose a SQLite telemetry archive"), false);
+                    if (file)
+                        dialog.appBackend.setHistoryArchive(file);
+                }
+            }
+            WinButton {
                 objectName: "sensorExportButton"
                 iconName: Icons.download
                 text: I18n.t("sensor.exportAllParameters", "Export All Parameters")
@@ -782,8 +797,8 @@ Popup {
                     exportFileDialog.exportSensor = dialog.sensorName;
                     exportFileDialog.offsetMs = dialog.clockOffsetMs;
                     exportFileDialog.archiveUrl = dialog.appBackend.historyArchiveUrl;
-                    exportFileDialog.startMs = dialog.chartReady ? Math.max(dialog.exportRange.start, axisX.min.getTime()) : dialog.exportRange.start;
-                    exportFileDialog.endMs = dialog.chartReady ? Math.min(dialog.exportRange.end, axisX.max.getTime()) : dialog.exportRange.end;
+                    exportFileDialog.startMs = dialog.chartReady && !dialog.selectedRange ? Math.max(dialog.exportRange.start, axisX.min.getTime()) : dialog.exportRange.start;
+                    exportFileDialog.endMs = dialog.chartReady && !dialog.selectedRange ? Math.min(dialog.exportRange.end, axisX.max.getTime() - 1) : dialog.exportRange.end;
                     exportFileDialog.open();
                 }
             }
@@ -887,9 +902,6 @@ Popup {
                         HoverHandler {
                             id: gapHover
                         }
-                        ToolTip.visible: gapHover.hovered
-                        ToolTip.delay: 250
-                        ToolTip.text: gapTitle + "\n" + interval
                         Text {
                             id: gapDetails
                             anchors.centerIn: parent
@@ -969,6 +981,16 @@ Popup {
                 }
             }
 
+            HistoryTraces {
+                objectName: "historyTraces"
+                plot: historyChart.plotArea
+                xMin: axisX.min.getTime()
+                xMax: axisX.max.getTime()
+                yMin: axisY.min
+                yMax: axisY.max
+                lines: dialog.chartReady ? dialog.historyLines : []
+            }
+
             ChartPointHover {
                 anchors.fill: parent
                 visible: dialog.chartReady
@@ -978,7 +1000,7 @@ Popup {
                 xMax: axisX.max.getTime()
                 yMin: axisY.min
                 yMax: axisY.max
-                series: [lineA, lineB, lineC]
+                series: dialog.historyLines
                 dateTime: true
             }
 
@@ -1033,9 +1055,16 @@ Popup {
                     anchors.margins: 10
                     spacing: 10
                     LucideIcon {
-                        icon: dialog.statusError ? Icons.warning : Icons.info
+                        icon: dialog.historyRequest ? Icons.sync : dialog.statusError ? Icons.warning : Icons.info
                         color: dialog.statusError ? Theme.danger : Theme.info
                         size: Theme.iconSizeSmall
+                        RotationAnimator on rotation {
+                            running: dialog.historyRequest > 0 && dialog.visible
+                            from: 0
+                            to: 360
+                            duration: 950
+                            loops: Animation.Infinite
+                        }
                     }
                     Label {
                         id: statusText

@@ -1,4 +1,4 @@
-"""KAI Bridge Inspection IoT dashboard."""
+"""SEAM IoT dashboard."""
 
 from __future__ import annotations
 

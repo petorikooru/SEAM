@@ -2,6 +2,7 @@
 
 var strings = {
   "locations": {
+    "list": "Daftar",
     "mapCountOne": "%1 Grup Lokasi",
     "mapCountMany": "%1 Grup Lokasi"
   },
@@ -12,8 +13,21 @@ var strings = {
     "page": "Halaman",
     "location": "Grup lokasi"
   },
+  "textEditing": {
+    "undo": "Urungkan",
+    "redo": "Ulangi",
+    "cut": "Potong",
+    "copy": "Salin",
+    "paste": "Tempel",
+    "selectAll": "Pilih Semua"
+  },
   "app": {
-    "title": "Inspeksi Jembatan KAI",
+    "minimizeWindow": "Minimalkan",
+    "maximizeWindow": "Maksimalkan",
+    "restoreWindow": "Pulihkan",
+    "title": "SEAM",
+    "closing": "Menutup SEAM",
+    "stoppingServices": "Menghentikan layanan lokal (%1) dan menyelesaikan pekerjaan latar belakang.",
     "bridgeOperations": "Operasi Jembatan",
     "locationOverview": "Ikhtisar Lokasi",
     "sensorTelemetry": "Telemetri Sensor",
@@ -111,6 +125,7 @@ var strings = {
     "influxConfigured": "Penyimpanan telemetri: InfluxDB 2.x. Folder di bawah berisi pengaturan aplikasi lokal.",
     "influxUnconfigured": "Konfigurasikan InfluxDB untuk mengaktifkan penyimpanan telemetri. Folder di bawah berisi pengaturan aplikasi lokal.",
     "title": "Pengaturan",
+    "systemTheme": "Ikuti sistem",
     "appearance": "Tampilan",
     "appearanceHelp": "Pilih skema warna aplikasi.",
     "dark": "Mode Gelap",
@@ -127,7 +142,7 @@ var strings = {
     "exportHelp": "Ekspor telemetri sensor tersimpan ke berkas CSV standar.",
     "timeRange": "RENTANG WAKTU",
     "exportToCsv": "Ekspor ke CSV",
-    "about": "Tentang Inspeksi Jembatan KAI",
+    "about": "Tentang SEAM",
     "dataOptions": "Pengumpulan Data & Opsi",
     "dataOptionsHelp": "Kelola pengumpulan telemetri latar belakang dan pencatatan pengembang.",
     "backgroundCollection": "Aktifkan Pengumpulan Data Latar Belakang",
@@ -243,7 +258,8 @@ var strings = {
     "archiveSource": "Arsip SQLite",
     "influxSource": "InfluxDB",
     "openArchive": "Buka arsip SQLite…",
-    "useInflux": "Gunakan InfluxDB"
+    "useInflux": "Gunakan InfluxDB",
+    "closeArchive": "Tutup arsip"
   },
   "influx": {
     "webCredentials": "Kredensial",
@@ -420,9 +436,22 @@ var strings = {
     "acquisition": "Mode akuisisi",
     "periodic": "Periodik (Siklus Rendah)",
     "streaming": "Streaming",
-    "shared": "Aliran kanal gabungan"
+    "shared": "Aliran kanal gabungan",
+    "metricIcon": "Ikon metrik",
+    "iconDefault": "Grafik (bawaan)"
   },
   "sensorPicker": {
     "title": "Pilih sensor"
+  },
+  "notifications": {
+    "influxStarted": "InfluxDB dimulai",
+    "influxStopped": "InfluxDB dihentikan",
+    "nodeRedStarted": "Node-RED dimulai",
+    "nodeRedStopped": "Node-RED dihentikan",
+    "filterTime": "Filter notifikasi berdasarkan waktu",
+    "allTime": "Semua waktu",
+    "lastHour": "Satu jam terakhir",
+    "lastDay": "24 jam terakhir",
+    "lastWeek": "7 hari terakhir"
   }
 };

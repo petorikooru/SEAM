@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=KAI Bridge Inspection
+Name=SEAM
 Comment=IoT bridge inspection dashboard
-Exec=kai-bridge-inspection
-Icon=kai-bridge-inspection
+Exec=seam
+Icon=seam
 Terminal=false
 Categories=Utility;Engineering;
 StartupNotify=true

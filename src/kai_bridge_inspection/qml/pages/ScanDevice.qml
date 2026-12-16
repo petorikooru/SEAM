@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import "../"
 import "../common"
 
-ScrollView {
+FadingScrollView {
     id: page
 
     property var openDiscoveredSensor

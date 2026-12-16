@@ -50,7 +50,10 @@ GridLayout {
             required property string modelData
             labelText: modelData
             valueText: grid.displayValue(modelData)
-            iconText: Icons.chart
+            iconText: {
+                const icon = grid.streams.find(stream => stream.metric === modelData)?.icon;
+                return icon && Icons.svg(icon) ? icon : Icons.chart;
+            }
         }
     }
 }

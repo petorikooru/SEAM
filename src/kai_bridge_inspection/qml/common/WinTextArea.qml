@@ -6,6 +6,8 @@ import "../"
 TextArea {
     id: control
 
+    ContextMenu.menu: TextEditMenu { editor: control }
+
     color: Theme.text
     placeholderTextColor: Theme.mutedText
     selectionColor: Theme.accent

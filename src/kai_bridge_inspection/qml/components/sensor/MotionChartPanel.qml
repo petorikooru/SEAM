@@ -14,7 +14,7 @@ Rectangle {
     property color iconColor: Theme.info
     property var seriesModel: []
     property bool frozen: false
-    property bool autoScaleY: true
+    property bool autoScaleY: false
     property bool panMode: true
     property int staleSeconds: 0
     property bool hasLiveSamples: true
@@ -54,14 +54,18 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                columns: width >= 900 ? 3 : 1
+                columns: width >= 2 * Math.max(titleRow.implicitWidth, seriesFlow.implicitWidth)
+                    + controls.implicitWidth + 2 * columnSpacing ? 3 : 2
                 columnSpacing: 12
                 rowSpacing: 7
 
                 RowLayout {
                     id: titleRow
-                    Layout.preferredWidth: headerGrid.columns === 3 ? Math.max(implicitWidth, seriesFlow.implicitWidth) : -1
-                    Layout.fillWidth: headerGrid.columns === 1
+                    Layout.row: 0
+                    Layout.column: 0
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: headerGrid.columns === 3 ? Math.max(implicitWidth, seriesFlow.implicitWidth) : implicitWidth
+                    Layout.fillWidth: headerGrid.columns === 2
                     spacing: 10
 
                     Rectangle {
@@ -93,7 +97,12 @@ Rectangle {
 
 
                 Flow {
-                    Layout.preferredWidth: implicitWidth
+                    id: controls
+                    Layout.row: headerGrid.columns === 3 ? 0 : 1
+                    Layout.column: headerGrid.columns === 3 ? 1 : 0
+                    Layout.columnSpan: headerGrid.columns === 3 ? 1 : 2
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: Math.min(implicitWidth, headerGrid.width)
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     spacing: 8
 
@@ -136,8 +145,10 @@ Rectangle {
 
                 Flow {
                     id: seriesFlow
-                    Layout.preferredWidth: headerGrid.columns === 3 ? Math.max(implicitWidth, titleRow.implicitWidth) : Math.min(implicitWidth, headerGrid.width)
-                    Layout.alignment: headerGrid.columns === 3 ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignHCenter | Qt.AlignVCenter
+                    Layout.preferredWidth: Math.min(implicitWidth, headerGrid.width)
+                    Layout.row: 0
+                    Layout.column: headerGrid.columns - 1
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     spacing: 8
 
                     Repeater {

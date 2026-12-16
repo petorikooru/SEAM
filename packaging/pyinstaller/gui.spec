@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import sys
 from pathlib import Path
 
 project_root = Path(SPECPATH).resolve().parent.parent
@@ -8,6 +10,14 @@ qml_root = package_root / "qml"
 icon_file = qml_root / "assets" / "KAI.ico"
 
 qml_datas = [(str(qml_root), "kai_bridge_inspection/qml")]
+if cache := os.getenv("SEAM_QML_CACHE_DIR"):
+    cache_root = Path(cache)
+    qml_datas += [
+        (str(path), "kai_bridge_inspection/qml/" + path.parent.relative_to(cache_root).as_posix())
+        for path in cache_root.rglob("*")
+        if path.suffix in {".qmlc", ".jsc", ".mjsc"}
+        and (qml_root / path.relative_to(cache_root)).with_suffix(path.suffix[:-1]).is_file()
+    ]
 flow_datas = [
     (str(package_root / "nodered" / asset), "kai_bridge_inspection/nodered")
     for asset in ("beandevice-streaming-template.json", "beandevice-diagnostics.js")
@@ -48,7 +58,7 @@ exe = EXE(
     analysis.scripts,
     [],
     exclude_binaries=True,
-    name="KAI Bridge Inspection",
+    name="SEAM",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -59,7 +69,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(icon_file),
+    icon=None if sys.platform == "darwin" else str(icon_file),
 )
 
 collect = COLLECT(
@@ -69,5 +79,9 @@ collect = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="KAI Bridge Inspection",
+    name="SEAM",
 )
+
+
+if sys.platform == "darwin":
+    app = BUNDLE(collect, name="SEAM.app", bundle_identifier="io.github.petorikooru.seam")
